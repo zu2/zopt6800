@@ -125,19 +125,6 @@ static Line *new_line(char *text, int lineno)
   return line;
 }
 
-// Split extra labels without adding a newline.
-static Line *add_label(Line *line, char *start, char *name)
-{
-  if (*line->label) {
-    line->text = strndup(line->text, start - line->text);
-    line->next = new_line(start, line->lineno);
-    line->next->prev = line;
-    line = line->next;
-  }
-  line->label = name;
-  return line;
-}
-
 static Line *parse_line(char *text, int lineno)
 {
   Line *first = new_line(text, lineno);
@@ -145,13 +132,20 @@ static Line *parse_line(char *text, int lineno)
   char *p = skip_space(text);
 
   while (*p && *p != ';') {
+    if (*line->label) {
+      line->text = strndup(line->text, p - line->text);
+      line->next = new_line(p, lineno);
+      line->next->prev = line;
+      line = line->next;
+    }
+
     char *start = p;
     p += strcspn(p, " \t:;");
     char *word = strndup(start, p - start);
     p = skip_space(p);
 
     if (*p == ':' && *word) {
-      line = add_label(line, start, word);
+      line->label = word;
       p = skip_space(p + 1);
       continue;
     }
@@ -170,7 +164,7 @@ static Line *parse_line(char *text, int lineno)
         fprintf(stderr, "line %d: unknown instruction: %s\n", lineno, word);
         exit(1);
       }
-      line = add_label(line, start, word);
+      line->label = word;
       word = equ;
       op = OP_EQU;
       p = skip_space(p + len);

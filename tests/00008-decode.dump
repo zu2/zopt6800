@@ -11,4 +11,5 @@
 11||bhs|L1||bcc|rel|2|4|C||bxx|bcs
 12||jlo|L1||jcs|rel|5|4/7|C||jxx|jcc
 13||jgt|L1||jgt|rel|5|4/7|NZV||jxx|jle
-14|L1|rts|||rts|inh|1|5|S|S|return
+14|L1|||
+14||rts|||rts|inh|1|5|S|S|return

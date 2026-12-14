@@ -1,3 +1,4 @@
 1|L1|||
 2|L2|||
-2|L3|ldab|12,x|; save|ldab|idx|2|5|X|BNZV|normal
+2|L3|||
+2||ldab|12,x|; save|ldab|idx|2|5|X|BNZV|normal
