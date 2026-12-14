@@ -15,6 +15,8 @@ struct Line {
   int lineno;
   bool unsupported;
   bool exported;
+  bool referenced;
+  int branches;
   bool locked;
   Line *target;
   Decoded ins;
@@ -264,19 +266,16 @@ static void mark_locked_lines(Line *line)
   }
 }
 
-static bool is_symbol(const char *name)
+static char *skip_symbol(char *p)
 {
-  const unsigned char *p = (const unsigned char *)name;
-
-  if (!isalpha(*p) && *p != '_' && *p < 128) {
-    return false;
+  unsigned char c = *p;
+  if (!isalpha(c) && c != '_' && c < 128) {
+    return p;
   }
-  for (p++; *p; p++) {
-    if (!isalnum(*p) && *p != '_' && *p != '\'' && *p < 128) {
-      return false;
-    }
-  }
-  return true;
+  do {
+    c = *++p;
+  } while (isalnum(c) || c == '_' || c == '\'' || c >= 128);
+  return p;
 }
 
 static int compare_labels(const void *a, const void *b)
@@ -296,7 +295,70 @@ static int compare_name(const void *name, const void *entry)
 
 static bool is_label(Line *line)
 {
-  return line->ins.op == OP_NONE && is_symbol(line->label);
+  return line->ins.op == OP_NONE && *line->label && !*skip_symbol(line->label);
+}
+
+static void set_target(Line *line, Line *target)
+{
+  if (line->target) {
+    line->target->branches--;
+  }
+  line->target = target;
+  if (target) {
+    target->branches++;
+  }
+}
+
+static void resolve_reference(Line *line, Line *label)
+{
+  Flow flow = instructions[line->ins.op].flow;
+
+  if (line->ins.op == OP_EXPORT) {
+    label->exported = true;
+  } else if (flow == BXX || flow == JXX || flow == JUMP) {
+    set_target(line, label);
+  } else {
+    label->referenced = true;
+  }
+}
+
+static void mark_references(Line *line, Line **labels, size_t count)
+{
+  char *p = line->operand;
+  while (*p) {
+    if (*p == '\'') {
+      p = skip_string(p, line->lineno);
+      continue;
+    }
+    if (*p == '$' || isdigit((unsigned char)*p)) {
+      p++;
+      while (isalnum((unsigned char)*p)) {
+        p++;
+      }
+      continue;
+    }
+    if (*p == ',' && line->ins.mode == INDEXED && !strcasecmp(p, ",x")) {
+      break;
+    }
+
+    char *end = skip_symbol(p);
+    if (end == p) {
+      p++;
+      continue;
+    }
+    char saved = *end;
+    *end = '\0';
+    Line **found = bsearch(p, labels, count, sizeof(*labels), compare_name);
+    *end = saved;
+    if (found) {
+      if (p == line->operand && !*end && !line->unsupported) {
+        resolve_reference(line, *found);
+      } else {
+        (*found)->referenced = true;
+      }
+    }
+    p = end;
+  }
 }
 
 static void resolve_labels(Line *head)
@@ -334,21 +396,8 @@ static void resolve_labels(Line *head)
   }
 
   for (Line *line = head; line; line = line->next) {
-    Flow flow = instructions[line->ins.op].flow;
-    if (line->ins.op != OP_EXPORT && flow != BXX && flow != JXX && flow != JUMP) {
-      continue;
-    }
-    if (line->unsupported || line->ins.mode == INDEXED || !is_symbol(line->operand)) {
-      continue;
-    }
-    Line **found = bsearch(line->operand, labels, count, sizeof(*labels), compare_name);
-    if (!found) {
-      continue;
-    }
-    if (line->ins.op == OP_EXPORT) {
-      (*found)->exported = true;
-    } else {
-      line->target = *found;
+    if (line->ins.op != OP_ASCII) {
+      mark_references(line, labels, count);
     }
   }
   free(labels);
@@ -398,6 +447,12 @@ static void dump(Line *line)
     }
     if (line->target) {
       printf("|target=%d:%s", line->target->lineno, line->target->label);
+    }
+    if (line->branches) {
+      printf("|branches=%d", line->branches);
+    }
+    if (line->referenced) {
+      printf("|referenced");
     }
     if (line->locked) {
       printf("|locked");

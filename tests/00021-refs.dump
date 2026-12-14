@@ -1,0 +1,36 @@
+1||bra|L1||bra|rel|2|4|||jump|target=17:L1
+2||jne|L1||jne|rel|5|4/7|Z||jxx|jeq|target=17:L1
+3||jmp|L1||jmp|ext|3|3|||jump|target=17:L1
+4||jsr|Func||jsr|ext|3|9|S|S|call
+5||bsr|Sub||bsr|rel|2|8|S|S|call
+6||ldx|#Table||ldx|imm|3|3||XNZV|normal
+7||ldab|#<Lo||ldab|imm|2|2||BNZV|normal
+8||ldaa|#>Hi||ldaa|imm|2|2||ANZV|normal
+9||staa|Patch+1||staa|ext|3|5|A|NZV|normal
+10||jmp|Offset,x||jmp|idx|2|4|X||jump
+11||.word|A1,A2+2||.word
+12|Alias|equ|Base-1||.equ
+13||jmp|Expr+1||jmp|ext|3|3|||jump
+14||.word|Other + 2||.word
+15||.ascii|/Unused/||.ascii
+16||.byte|'U',$AB,0xCD|; Unused|.byte
+17|L1||||branches=3
+17|L10|||
+17|Func||||referenced
+17|Sub||||referenced
+17|Table||||referenced
+18|Lo||||referenced
+18|Hi||||referenced
+18|Patch||||referenced
+18|Offset||||referenced
+18|x|||
+19|A1||||referenced
+19|A2||||referenced
+19|Base||||referenced
+19|Expr||||referenced
+19|Other||||referenced
+20|Unused|||
+20|U|||
+20|AB|||
+20|xCD|||
+20||rts|||rts|inh|1|5|S|S|return
