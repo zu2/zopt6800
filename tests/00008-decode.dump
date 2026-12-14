@@ -7,9 +7,9 @@
 7||cpx|#0||cpx|imm|3|3|X|NZV|normal
 8||adcb|#0||adcb|imm|2|2|BC|BHNZVC|normal
 9||bsr|L1||bsr|rel|2|8|S|S|call
-10||jmp|L1||jmp|ext|3|3|||jump
-11||bhs|L1||bcc|rel|2|4|C||bxx|bcs
-12||jlo|L1||jcs|rel|5|4/7|C||jxx|jcc
-13||jgt|L1||jgt|rel|5|4/7|NZV||jxx|jle
+10||jmp|L1||jmp|ext|3|3|||jump|target=14:L1
+11||bhs|L1||bcc|rel|2|4|C||bxx|bcs|target=14:L1
+12||jlo|L1||jcs|rel|5|4/7|C||jxx|jcc|target=14:L1
+13||jgt|L1||jgt|rel|5|4/7|NZV||jxx|jle|target=14:L1
 14|L1|||
 14||rts|||rts|inh|1|5|S|S|return

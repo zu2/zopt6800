@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include <ctype.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +14,8 @@ struct Line {
   Line *next;
   int lineno;
   bool unsupported;
+  bool exported;
+  Line *target;
   Decoded ins;
   char *text;
   const char *eol;
@@ -224,6 +227,96 @@ static Line *read_lines(char *p)
   return head;
 }
 
+static bool is_symbol(const char *name)
+{
+  const unsigned char *p = (const unsigned char *)name;
+
+  if (!isalpha(*p) && *p != '_' && *p < 128) {
+    return false;
+  }
+  for (p++; *p; p++) {
+    if (!isalnum(*p) && *p != '_' && *p != '\'' && *p < 128) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static int compare_labels(const void *a, const void *b)
+{
+  Line *const *left = a;
+  Line *const *right = b;
+
+  return strcmp((*left)->label, (*right)->label);
+}
+
+static int compare_name(const void *name, const void *entry)
+{
+  Line *const *label = entry;
+
+  return strcmp(name, (*label)->label);
+}
+
+static bool is_label(Line *line)
+{
+  return line->ins.op == OP_NONE && is_symbol(line->label);
+}
+
+static void resolve_labels(Line *head)
+{
+  size_t count = 0;
+  for (Line *line = head; line; line = line->next) {
+    if (is_label(line)) {
+      count++;
+    }
+  }
+  if (!count) {
+    return;
+  }
+
+  Line **labels = calloc(count, sizeof(*labels));
+  if (!labels) {
+    perror("calloc");
+    exit(1);
+  }
+  size_t n = 0;
+  for (Line *line = head; line; line = line->next) {
+    if (is_label(line)) {
+      labels[n++] = line;
+    }
+  }
+  qsort(labels, count, sizeof(*labels), compare_labels);
+  for (size_t i = 1; i < count; i++) {
+    if (!compare_labels(&labels[i - 1], &labels[i])) {
+      Line *a = labels[i - 1];
+      Line *b = labels[i];
+      Line *later = a->lineno > b->lineno ? a : b;
+      fprintf(stderr, "line %d: duplicate label: %s\n", later->lineno, later->label);
+      exit(1);
+    }
+  }
+
+  for (Line *line = head; line; line = line->next) {
+    Flow flow = instructions[line->ins.op].flow;
+    if (line->ins.op != OP_EXPORT && flow != BXX && flow != JXX && flow != JUMP) {
+      continue;
+    }
+    if (line->unsupported || line->ins.mode == INDEXED || !is_symbol(line->operand)) {
+      continue;
+    }
+    Line **found = bsearch(line->operand, labels, count, sizeof(*labels), compare_name);
+    if (!found) {
+      continue;
+    }
+    if (line->ins.op == OP_EXPORT) {
+      (*found)->exported = true;
+    } else {
+      line->target = *found;
+    }
+  }
+  free(labels);
+}
+
 static void dump_registers(int mask)
 {
   const char *names = "ABSXHNZVCI";
@@ -263,6 +356,12 @@ static void dump(Line *line)
         printf("|%s", instructions[ins->inverse].name);
       }
     }
+    if (line->exported) {
+      printf("|exported");
+    }
+    if (line->target) {
+      printf("|target=%d:%s", line->target->lineno, line->target->label);
+    }
     putchar('\n');
   }
 }
@@ -287,6 +386,7 @@ int main(int argc, char **argv)
   char *input = read_input();
   Line *head = read_lines(input);
 
+  resolve_labels(head);
   if (show) {
     dump(head);
   } else {
