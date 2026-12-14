@@ -1,0 +1,14 @@
+1||.export|L1||.export
+2||||;@opt off|locked
+3|L1||||exported|locked
+3||jmp|L2||jmp|ext|3|3|||jump|target=7:L2|locked
+4|||||locked
+5||||; comment|locked
+6||||;@opt on|locked
+7|L2|||
+7||bra|L1||bra|rel|2|4|||jump|target=3:L1
+8|L3|||;@opt off
+9||nop||;@opt on|nop|inh|1|2|||normal
+10||||;@other
+11||||;@opt off|locked
+12||||;@opt on|locked

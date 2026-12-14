@@ -15,6 +15,7 @@ struct Line {
   int lineno;
   bool unsupported;
   bool exported;
+  bool locked;
   Line *target;
   Decoded ins;
   char *text;
@@ -227,6 +228,42 @@ static Line *read_lines(char *p)
   return head;
 }
 
+static void mark_locked_lines(Line *line)
+{
+  int off_line = 0;
+
+  for (; line; line = line->next) {
+    line->locked = off_line != 0;
+    char *p = skip_space(line->text);
+    if (strncmp(p, ";@opt", 5) || (p[5] && p[5] != ' ' && p[5] != '\t')) {
+      continue;
+    }
+
+    p = skip_space(p + 5);
+    if (!strncmp(p, "off", 3) && !*skip_space(p + 3)) {
+      if (off_line) {
+        fprintf(stderr, "line %d: nested ;@opt off\n", line->lineno);
+        exit(1);
+      }
+      off_line = line->lineno;
+      line->locked = true;
+    } else if (!strncmp(p, "on", 2) && !*skip_space(p + 2)) {
+      if (!off_line) {
+        fprintf(stderr, "line %d: unexpected ;@opt on\n", line->lineno);
+        exit(1);
+      }
+      off_line = 0;
+    } else {
+      fprintf(stderr, "line %d: expected ;@opt off or ;@opt on\n", line->lineno);
+      exit(1);
+    }
+  }
+  if (off_line) {
+    fprintf(stderr, "line %d: missing ;@opt on\n", off_line);
+    exit(1);
+  }
+}
+
 static bool is_symbol(const char *name)
 {
   const unsigned char *p = (const unsigned char *)name;
@@ -362,6 +399,9 @@ static void dump(Line *line)
     if (line->target) {
       printf("|target=%d:%s", line->target->lineno, line->target->label);
     }
+    if (line->locked) {
+      printf("|locked");
+    }
     putchar('\n');
   }
 }
@@ -386,6 +426,7 @@ int main(int argc, char **argv)
   char *input = read_input();
   Line *head = read_lines(input);
 
+  mark_locked_lines(head);
   resolve_labels(head);
   if (show) {
     dump(head);
