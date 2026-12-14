@@ -138,7 +138,7 @@ static Line *parse_line(char *text, int lineno)
   char *p = skip_space(text);
 
   while (*p && *p != ';') {
-    if (*line->label) {
+    if (line->ins.op == OP_LABEL) {
       line->text = strndup(line->text, p - line->text);
       line->next = new_line(p, lineno);
       line->next->prev = line;
@@ -151,6 +151,7 @@ static Line *parse_line(char *text, int lineno)
     p = skip_space(p);
 
     if (*p == ':' && *word) {
+      line->ins.op = OP_LABEL;
       line->label = word;
       p = skip_space(p + 1);
       continue;
@@ -293,9 +294,9 @@ static int compare_name(const void *name, const void *entry)
   return strcmp(name, (*label)->label);
 }
 
-static bool is_label(Line *line)
+static bool is_resolvable_label(Line *line)
 {
-  return line->ins.op == OP_NONE && *line->label && !*skip_symbol(line->label);
+  return line->ins.op == OP_LABEL && !*skip_symbol(line->label);
 }
 
 static void set_target(Line *line, Line *target)
@@ -365,7 +366,7 @@ static void resolve_labels(Line *head)
 {
   size_t count = 0;
   for (Line *line = head; line; line = line->next) {
-    if (is_label(line)) {
+    if (is_resolvable_label(line)) {
       count++;
     }
   }
@@ -380,7 +381,7 @@ static void resolve_labels(Line *head)
   }
   size_t n = 0;
   for (Line *line = head; line; line = line->next) {
-    if (is_label(line)) {
+    if (is_resolvable_label(line)) {
       labels[n++] = line;
     }
   }
@@ -427,7 +428,7 @@ static void dump(Line *line)
     Decoded *d = &line->ins;
     if (instructions[d->op].flow == DIRECTIVE) {
       printf("|%s", instructions[d->op].name);
-    } else if (d->op != OP_NONE && !line->unsupported) {
+    } else if (d->op != OP_NONE && d->op != OP_LABEL && !line->unsupported) {
       const Instruction *ins = &instructions[d->op];
       printf("|%s|%s|%d|%d", ins->name, modes[d->mode], d->size, d->cycles);
       if (ins->flow == JXX) {

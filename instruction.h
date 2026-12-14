@@ -3,6 +3,7 @@
 
 typedef enum {
   OP_NONE,
+  OP_LABEL,
   OP_NOP,
   OP_TAP,
   OP_TPA,

@@ -170,7 +170,7 @@ Opcode lookup(const char *name)
     {"common", OP_COMMON}, {"zp", OP_ZP},
   };
 
-  for (int i = 1; i < OP_COUNT; i++) {
+  for (int i = OP_NOP; i < OP_COUNT; i++) {
     if (!strcasecmp(name, instructions[i].name)) {
       return i;
     }
