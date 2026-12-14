@@ -17,6 +17,15 @@ trap 'rm -rf "$tmp"' 0
 
 check()
 {
+    expected=${1%.s}.fail
+    if [ -f "$expected" ]; then
+        status=0
+        "$opt" < "$1" > "$tmp/out" 2> "$tmp/err" || status=$?
+        test "$status" -eq 1 || return 1
+        test ! -s "$tmp/out" || return 1
+        diff -u "$expected" "$tmp/err" || return 1
+        return 0
+    fi
     expected=${1%.s}.dump
     if [ ! -f "$expected" ]; then
         echo "Missing $expected" >&2

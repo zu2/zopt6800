@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include "instruction.h"
 
 typedef struct Line Line;
 
@@ -11,7 +12,8 @@ struct Line {
   Line *prev;
   Line *next;
   int lineno;
-  bool unknown;
+  bool unsupported;
+  Decoded ins;
   char *text;
   const char *eol;
   char *label;
@@ -72,14 +74,14 @@ static char *skip_string(char *p, int lineno)
 
 static void parse_operand(Line *line, char *p)
 {
-  if (!*p)
+  if (!*p) {
     return;
+  }
 
   char *start = p;
   char *end;
 
-  if (!strcasecmp(line->opcode, ".ascii")
-  ||  !strcasecmp(line->opcode, "defm")) {
+  if (line->ins.op == OP_ASCII) {
     end = skip_string(p, line->lineno);
     p = skip_space(end);
   } else {
@@ -88,7 +90,7 @@ static void parse_operand(Line *line, char *p)
 
   while (*p && *p != ';') {
     if (p != end) {
-      line->unknown = true;
+      line->unsupported = true;
     }
     if (*p == '\'') {
       end = skip_string(p, line->lineno);
@@ -101,9 +103,9 @@ static void parse_operand(Line *line, char *p)
   line->operand = strndup(start, end - start);
   line->comment = p;
   if (!strcasecmp(line->operand, ",x")) {
-    line->unknown = true;
+    line->unsupported = true;
   }
-  if (line->unknown) {
+  if (line->unsupported) {
     fprintf(stderr, "line %d: warning: unsupported operand: %s\n",
             line->lineno, line->operand);
   }
@@ -123,35 +125,69 @@ static Line *new_line(char *text, int lineno)
   return line;
 }
 
+// Split extra labels without adding a newline.
+static Line *add_label(Line *line, char *start, char *name)
+{
+  if (*line->label) {
+    line->text = strndup(line->text, start - line->text);
+    line->next = new_line(start, line->lineno);
+    line->next->prev = line;
+    line = line->next;
+  }
+  line->label = name;
+  return line;
+}
+
 static Line *parse_line(char *text, int lineno)
 {
   Line *first = new_line(text, lineno);
   Line *line = first;
   char *p = skip_space(text);
 
-  for (;;) {
+  while (*p && *p != ';') {
     char *start = p;
     p += strcspn(p, " \t:;");
     char *word = strndup(start, p - start);
     p = skip_space(p);
 
-    if (*p != ':') {
-      line->opcode = word;
-      break;
+    if (*p == ':' && *word) {
+      line = add_label(line, start, word);
+      p = skip_space(p + 1);
+      continue;
     }
 
-    // Split extra labels without adding a newline.
-    if (*line->label) {
-      line->text = strndup(line->text, start - line->text);
-      line->next = new_line(start, lineno);
-      line->next->prev = line;
-      line = line->next;
+    Opcode op = lookup(word);
+    if (op == OP_EQU) {
+      fprintf(stderr, "line %d: missing symbol before %s\n", lineno, word);
+      exit(1);
     }
-    line->label = word;
-    p = skip_space(p + 1);
+
+    // name equ value
+    if (op == OP_NONE) {
+      size_t len = strcspn(p, " \t;");
+      char *equ = strndup(p, len);
+      if (lookup(equ) != OP_EQU) {
+        fprintf(stderr, "line %d: unknown instruction: %s\n", lineno, word);
+        exit(1);
+      }
+      line = add_label(line, start, word);
+      word = equ;
+      op = OP_EQU;
+      p = skip_space(p + len);
+    }
+
+    line->opcode = word;
+    line->ins.op = op;
+    parse_operand(line, p);
+    if (line->unsupported || instructions[op].flow == DIRECTIVE) {
+      return first;
+    }
+
+    line->ins = decode(op, line->operand, lineno);
+    return first;
   }
 
-  parse_operand(line, p);
+  line->comment = p;
   return first;
 }
 
@@ -194,11 +230,46 @@ static Line *read_lines(char *p)
   return head;
 }
 
+static void dump_registers(int mask)
+{
+  const char *names = "ABSXHNZVCI";
+  const int bits[] = {A, B, S, X, H, N, Z, V, C, I};
+
+  for (int i = 0; names[i]; i++) {
+    if (mask & bits[i]) {
+      putchar(names[i]);
+    }
+  }
+}
+
 static void dump(Line *line)
 {
+  static const char *modes[] = {"inh", "imm", "dir", "idx", "ext", "rel"};
+  static const char *flows[] = {"normal", "bxx", "jxx", "jump", "call", "return", "interrupt"};
+
   for (; line; line = line->next) {
-    printf("%d|%s|%s|%s|%s\n", line->lineno, line->label,
+    printf("%d|%s|%s|%s|%s", line->lineno, line->label,
            line->opcode, line->operand, line->comment);
+
+    Decoded *d = &line->ins;
+    if (instructions[d->op].flow == DIRECTIVE) {
+      printf("|%s", instructions[d->op].name);
+    } else if (d->op != OP_NONE && !line->unsupported) {
+      const Instruction *ins = &instructions[d->op];
+      printf("|%s|%s|%d|%d", ins->name, modes[d->mode], d->size, d->cycles);
+      if (ins->flow == JXX) {
+        printf("/%d", d->taken_cycles);
+      }
+      putchar('|');
+      dump_registers(d->read);
+      putchar('|');
+      dump_registers(d->write);
+      printf("|%s", flows[ins->flow]);
+      if (ins->inverse) {
+        printf("|%s", instructions[ins->inverse].name);
+      }
+    }
+    putchar('\n');
   }
 }
 

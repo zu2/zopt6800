@@ -1,0 +1,14 @@
+1||lda|$ff||ldaa|dir|2|3||ANZV|normal
+2||ldaa|256||ldaa|ext|3|4||ANZV|normal
+3||ldaa|@bp+1||ldaa|dir|2|3||ANZV|normal
+4||jsr|@12||jsr|ext|3|9|S|S|call
+5||ldx|#0||ldx|imm|3|3||XNZV|normal
+6||tsta|||tsta|inh|1|2|A|NZVC|normal
+7||cpx|#0||cpx|imm|3|3|X|NZV|normal
+8||adcb|#0||adcb|imm|2|2|BC|BHNZVC|normal
+9||bsr|L1||bsr|rel|2|8|S|S|call
+10||jmp|L1||jmp|ext|3|3|||jump
+11||bhs|L1||bcc|rel|2|4|C||bxx|bcs
+12||jlo|L1||jcs|rel|5|4/7|C||jxx|jcc
+13||jgt|L1||jgt|rel|5|4/7|NZV||jxx|jle
+14|L1|rts|||rts|inh|1|5|S|S|return

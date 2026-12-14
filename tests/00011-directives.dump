@@ -1,0 +1,33 @@
+1||.setcpu|6800||.setcpu
+2||.code|||.code
+3||code|||.code
+4||abs|||.abs
+5||.abs|||.abs
+6||.org|4096||.org
+7||org|8192||.org
+8||data|||.data
+9||.data|||.data
+10||.byte|1,2||.byte
+11||defb|3||.byte
+12||.word|4||.word
+13||defw|5||.word
+14||.ascii|/a;b/||.ascii
+15||defm|;a b;||.ascii
+16||bss|||.bss
+17||.bss|||.bss
+18||.ds|1||.ds
+19||.blkb|2||.ds
+20||defs|3||.ds
+21||discard|||.discard
+22||.discard|||.discard
+23||common|||.common
+24||.common|||.common
+25||zp|||.zp
+26||.zp|||.zp
+27||.literal|||.literal
+28||.commondata|||.commondata
+29||.buffers|||.buffers
+30|foo|equ|1||.equ
+31|bar|.equ|2|; value|.equ
+32||export|foo||.export
+33||.export|bar||.export

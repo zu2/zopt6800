@@ -1,8 +1,8 @@
 CC = gcc
 CFLAGS = -std=c11 -O2 -Wall -Wextra -Wpedantic
 
-zopt6800: zopt6800.c
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
+zopt6800: zopt6800.c instruction.c instruction.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ zopt6800.c instruction.c $(LDLIBS)
 
 test: zopt6800
 	sh tests/check.sh ./zopt6800
