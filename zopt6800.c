@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include <assert.h>
 #include <ctype.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -19,6 +20,7 @@ struct Line {
   int branches;
   bool locked;
   Line *target;
+  Line *representative;
   Decoded ins;
   char *text;
   const char *eol;
@@ -27,6 +29,11 @@ struct Line {
   char *operand;
   char *comment;
 };
+
+typedef struct {
+  Line *head;
+  Line *tail;
+} Program;
 
 static char *read_input(void)
 {
@@ -192,7 +199,7 @@ static Line *parse_line(char *text, int lineno)
   return first;
 }
 
-static Line *read_lines(char *p)
+static Program read_lines(char *p)
 {
   Line *head = NULL;
   Line *tail = NULL;
@@ -228,7 +235,7 @@ static Line *read_lines(char *p)
     }
     tail->eol = eol;
   }
-  return head;
+  return (Program){head, tail};
 }
 
 static void mark_locked_lines(Line *line)
@@ -462,11 +469,88 @@ static void dump(Line *line)
   }
 }
 
+static void unlink_line(Program *prog, Line *line)
+{
+  if (line->prev) {
+    line->prev->next = line->next;
+  } else {
+    prog->head = line->next;
+  }
+  if (line->next) {
+    line->next->prev = line->prev;
+  } else {
+    prog->tail = line->prev;
+  }
+}
+
+static void remove_instruction(Program *prog, Line *line)
+{
+  assert(!line->locked && !line->unsupported);
+  assert(line->ins.op != OP_NONE && line->ins.op != OP_LABEL);
+  assert(instructions[line->ins.op].flow != DIRECTIVE);
+
+  set_target(line, NULL);
+  if (*line->comment) {
+    line->text = line->comment;
+    line->opcode = "";
+    line->operand = "";
+    line->ins = (Decoded){0};
+    return;
+  }
+
+  Line *prev = line->prev;
+  if (prev && prev->lineno == line->lineno) {
+    assert(prev->ins.op == OP_LABEL);
+    char *colon = strchr(prev->text, ':');
+    colon[1] = '\0';
+    prev->eol = line->eol;
+  }
+  unlink_line(prog, line);
+}
+
+static bool remove_branches_to_next(Program *prog)
+{
+  bool changed = false;
+  Line *last = NULL;
+
+  for (Line *line = prog->head; line; line = line->next) {
+    line->representative = NULL;
+  }
+
+  Line *prev;
+  for (Line *line = prog->tail; line; line = prev) {
+    prev = line->prev;
+    if (line->locked || line->unsupported) {
+      last = NULL;
+      continue;
+    }
+    if (line->ins.op == OP_NONE) {
+      continue;
+    }
+    if (line->ins.op == OP_LABEL) {
+      if (!last) {
+        last = line;
+      }
+      line->representative = last;
+      continue;
+    }
+
+    // Do not turn a trailing ;@ comment into a directive.
+    if (last && line->target && line->target->representative == last
+        && strncmp(line->comment, ";@", 2)) {
+      remove_instruction(prog, line);
+      changed = true;
+      continue;
+    }
+    last = NULL;
+  }
+  return changed;
+}
+
 static void output(Line *line)
 {
   for (; line; line = line->next) {
-    fputs(line->text, stdout);
-    fputs(line->eol, stdout);
+    printf("%s%s", line->text, line->eol);
   }
 }
 
@@ -480,14 +564,15 @@ int main(int argc, char **argv)
   }
 
   char *input = read_input();
-  Line *head = read_lines(input);
+  Program prog = read_lines(input);
 
-  mark_locked_lines(head);
-  resolve_labels(head);
+  mark_locked_lines(prog.head);
+  resolve_labels(prog.head);
   if (show) {
-    dump(head);
+    dump(prog.head);
   } else {
-    output(head);
+    remove_branches_to_next(&prog);
+    output(prog.head);
   }
 
   fflush(stdout);

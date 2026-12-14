@@ -1,0 +1,16 @@
+1||.export|L10||.export
+2|L1||||exported
+2||jne|L10||jne|rel|5|4/7|Z||jxx|jeq|target=3:L10
+3|L10||||exported
+3|l1|||
+3||bra|L1||bra|rel|2|4|||jump|target=2:L1
+4||jmp|l1||jmp|ext|3|3|||jump|target=3:l1
+5||export|L1||.export
+6|value|equ|1||.equ
+7||.export|value||.export
+8||jmp|value||jmp|ext|3|3|||jump
+9||jsr|L1||jsr|ext|3|9|S|S|call
+10||bsr|L1||bsr|rel|2|8|S|S|call
+11||jmp|L1,x||jmp|idx|2|4|X||jump
+12||jmp|L1+1||jmp|ext|3|3|||jump
+13||jmp|external||jmp|ext|3|3|||jump

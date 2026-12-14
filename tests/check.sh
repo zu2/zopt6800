@@ -26,21 +26,22 @@ check()
         diff -u "$expected" "$tmp/err" || return 1
         return 0
     fi
-    expected=${1%.s}.dump
-    if [ ! -f "$expected" ]; then
-        echo "Missing $expected" >&2
-        return 1
-    fi
     err=${1%.s}.err
     if [ ! -f "$err" ]; then
         err=/dev/null
     fi
-    "$opt" < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
+    if [ -f "${1%.s}.dump" ]; then
+        expected=${1%.s}.dump
+        "$opt" --dump < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
+    elif [ -f "${1%.s}.out" ]; then
+        expected=${1%.s}.out
+        "$opt" < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
+    else
+        echo "Missing .dump or .out for $1" >&2
+        return 1
+    fi
     diff -u "$err" "$tmp/err" || return 1
-    cmp "$1" "$tmp/out" || return 1
-    "$opt" --dump < "$1" > "$tmp/actual.dump" 2> "$tmp/err" || return 1
-    diff -u "$err" "$tmp/err" || return 1
-    diff -u "$expected" "$tmp/actual.dump"
+    diff -u "$expected" "$tmp/out"
 }
 
 passed=0
