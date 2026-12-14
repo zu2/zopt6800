@@ -21,6 +21,9 @@ struct Line {
   bool locked;
   Line *target;
   Line *representative;
+  Line *jump_target;
+  Line *destination;
+  bool visited;
   Decoded ins;
   char *text;
   const char *eol;
@@ -547,6 +550,76 @@ static bool remove_branches_to_next(Program *prog)
   return changed;
 }
 
+static Line *follow_jumps(Line *label)
+{
+  Line *p = label;
+  while (p->jump_target && !p->visited) {
+    p->visited = true;
+    p = p->jump_target;
+  }
+
+  // A visited label without a destination leads to a cycle.
+  Line *dest = p->visited ? p->destination : p;
+  if (!dest) {
+    return NULL;
+  }
+  while (label->jump_target && !label->destination) {
+    label->destination = dest;
+    label = label->jump_target;
+  }
+  return dest;
+}
+
+static void redirect_jump(Line *line, Line *target)
+{
+  char *op = skip_space(line->text);
+  char *arg = skip_space(op + strlen(line->opcode));
+  char *suffix = arg + strlen(line->operand);
+  size_t prefix = arg - line->text;
+  size_t len = strlen(target->label);
+  char *text = malloc(prefix + len + strlen(suffix) + 1);
+  if (!text) {
+    perror("malloc");
+    exit(1);
+  }
+  memcpy(text, line->text, prefix);
+  strcpy(text + prefix, target->label);
+  strcpy(text + prefix + len, suffix);
+  line->comment = text + prefix + len + (line->comment - suffix);
+  line->text = text;
+  line->operand = target->label;
+  set_target(line, target);
+}
+
+static bool shorten_jumps(Program *prog)
+{
+  Line *target = NULL;
+  for (Line *line = prog->tail; line; line = line->prev) {
+    if (line->locked || line->unsupported) {
+      target = NULL;
+    } else if (line->ins.op == OP_LABEL) {
+      line->jump_target = target;
+      line->visited = false;
+      line->destination = NULL;
+    } else if (line->ins.op != OP_NONE) {
+      target = line->ins.op == OP_JMP ? line->target : NULL;
+    }
+  }
+
+  bool changed = false;
+  for (Line *line = prog->head; line; line = line->next) {
+    if (line->locked || line->ins.op != OP_JMP || !line->target) {
+      continue;
+    }
+    Line *dest = follow_jumps(line->target);
+    if (dest && dest != line->target) {
+      redirect_jump(line, dest);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 static void output(Line *line)
 {
   for (; line; line = line->next) {
@@ -572,6 +645,9 @@ int main(int argc, char **argv)
     dump(prog.head);
   } else {
     remove_branches_to_next(&prog);
+    if (shorten_jumps(&prog)) {
+      remove_branches_to_next(&prog);
+    }
     output(prog.head);
   }
 
