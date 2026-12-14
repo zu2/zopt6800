@@ -1,0 +1,5 @@
+line 1: warning: unsupported operand: 12 , x
+line 2: warning: unsupported operand: ,x
+line 3: warning: unsupported operand: , X
+line 5: warning: unsupported operand: #foo + 1
+line 8: warning: unsupported operand: 12, x

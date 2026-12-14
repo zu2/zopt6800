@@ -1,0 +1,236 @@
+#define _POSIX_C_SOURCE 200809L
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+typedef struct Line Line;
+
+struct Line {
+  Line *prev;
+  Line *next;
+  int lineno;
+  bool unknown;
+  char *text;
+  const char *eol;
+  char *label;
+  char *opcode;
+  char *operand;
+  char *comment;
+};
+
+static char *read_input(void)
+{
+  char *buf;
+  size_t len;
+  FILE *out = open_memstream(&buf, &len);
+  if (!out) {
+    perror("open_memstream");
+    exit(1);
+  }
+
+  char block[4096];
+  size_t n;
+
+  while ((n = fread(block, 1, sizeof(block), stdin)) > 0) {
+    if (fwrite(block, 1, n, out) != n) {
+      perror("open_memstream");
+      exit(1);
+    }
+  }
+  if (ferror(stdin)) {
+    perror("stdin");
+    exit(1);
+  }
+  if (fclose(out) == EOF) {
+    perror("fclose");
+    exit(1);
+  }
+  return buf;
+}
+
+static char *skip_space(char *p)
+{
+  return p + strspn(p, " \t");
+}
+
+static char *skip_string(char *p, int lineno)
+{
+  char delimiter = *p;
+
+  p++;
+  while (*p && *p != delimiter) {
+    p++;
+  }
+  if (!*p) {
+    fprintf(stderr, "line %d: missing closing %c\n", lineno, delimiter);
+    exit(1);
+  }
+  return p + 1;
+}
+
+static void parse_operand(Line *line, char *p)
+{
+  if (!*p)
+    return;
+
+  char *start = p;
+  char *end;
+
+  if (!strcasecmp(line->opcode, ".ascii")
+  ||  !strcasecmp(line->opcode, "defm")) {
+    end = skip_string(p, line->lineno);
+    p = skip_space(end);
+  } else {
+    end = p;
+  }
+
+  while (*p && *p != ';') {
+    if (p != end) {
+      line->unknown = true;
+    }
+    if (*p == '\'') {
+      end = skip_string(p, line->lineno);
+    } else {
+      end = p + strcspn(p, " \t';");
+    }
+    p = skip_space(end);
+  }
+
+  line->operand = strndup(start, end - start);
+  line->comment = p;
+  if (!strcasecmp(line->operand, ",x")) {
+    line->unknown = true;
+  }
+  if (line->unknown) {
+    fprintf(stderr, "line %d: warning: unsupported operand: %s\n",
+            line->lineno, line->operand);
+  }
+}
+
+static Line *new_line(char *text, int lineno)
+{
+  Line *line = calloc(1, sizeof(Line));
+
+  line->lineno = lineno;
+  line->text = text;
+  line->eol = "";
+  line->label = "";
+  line->opcode = "";
+  line->operand = "";
+  line->comment = "";
+  return line;
+}
+
+static Line *parse_line(char *text, int lineno)
+{
+  Line *first = new_line(text, lineno);
+  Line *line = first;
+  char *p = skip_space(text);
+
+  for (;;) {
+    char *start = p;
+    p += strcspn(p, " \t:;");
+    char *word = strndup(start, p - start);
+    p = skip_space(p);
+
+    if (*p != ':') {
+      line->opcode = word;
+      break;
+    }
+
+    // Split extra labels without adding a newline.
+    if (*line->label) {
+      line->text = strndup(line->text, start - line->text);
+      line->next = new_line(start, lineno);
+      line->next->prev = line;
+      line = line->next;
+    }
+    line->label = word;
+    p = skip_space(p + 1);
+  }
+
+  parse_operand(line, p);
+  return first;
+}
+
+static Line *read_lines(char *p)
+{
+  Line *head = NULL;
+  Line *tail = NULL;
+  int lineno = 1;
+
+  while (*p) {
+    char *text = p;
+    const char *eol = "";
+
+    p += strcspn(p, "\r\n");
+    if (*p == '\r' && p[1] == '\n') {
+      eol = "\r\n";
+      *p++ = '\0';
+      *p++ = '\0';
+    } else if (*p == '\r') {
+      eol = "\r";
+      *p++ = '\0';
+    } else if (*p == '\n') {
+      eol = "\n";
+      *p++ = '\0';
+    }
+
+    Line *line = parse_line(text, lineno++);
+    if (tail) {
+      tail->next = line;
+    } else {
+      head = line;
+    }
+    line->prev = tail;
+    tail = line;
+    while (tail->next) {
+      tail = tail->next;
+    }
+    tail->eol = eol;
+  }
+  return head;
+}
+
+static void dump(Line *line)
+{
+  for (; line; line = line->next) {
+    printf("%d|%s|%s|%s|%s\n", line->lineno, line->label,
+           line->opcode, line->operand, line->comment);
+  }
+}
+
+static void output(Line *line)
+{
+  for (; line; line = line->next) {
+    fputs(line->text, stdout);
+    fputs(line->eol, stdout);
+  }
+}
+
+int main(int argc, char **argv)
+{
+  bool show = argc == 2 && !strcmp(argv[1], "--dump");
+
+  if (argc != 1 && !show) {
+    fprintf(stderr, "usage: zopt6800 [--dump]\n");
+    return 2;
+  }
+
+  char *input = read_input();
+  Line *head = read_lines(input);
+
+  if (show) {
+    dump(head);
+  } else {
+    output(head);
+  }
+
+  fflush(stdout);
+  if (ferror(stdout)) {
+    return 1;
+  }
+  return 0;
+}
