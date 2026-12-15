@@ -590,6 +590,39 @@ static bool shorten_jumps(Program *prog)
   return changed;
 }
 
+static bool remove_cpx_zero(Program *prog, Line *line)
+{
+  // On the MC6800, LDX and STX set N, Z and V just like CPX #0.
+  if (line->ins.op != OP_LDX && line->ins.op != OP_STX) {
+    return false;
+  }
+
+  Line *p = line->next;
+  if (!p || p->locked || p->unsupported) {
+    return false;
+  }
+  if (p->ins.op != OP_CPX || strcmp(p->operand, "#0")) {
+    return false;
+  }
+  if (!strncmp(p->comment, ";@", 2)) {
+    return false;
+  }
+
+  remove_instruction(prog, p);
+  return true;
+}
+
+static void peephole(Program *prog)
+{
+  Line *line = prog->head;
+  while (line) {
+    if (!line->locked && !line->unsupported && remove_cpx_zero(prog, line)) {
+      continue;
+    }
+    line = line->next;
+  }
+}
+
 static void output(Line *line)
 {
   for (; line; line = line->next) {
@@ -637,6 +670,7 @@ int main(int argc, char **argv)
     if (shorten_jumps(&prog)) {
       remove_branches_to_next(&prog);
     }
+    peephole(&prog);
     output(prog.head);
   }
 
