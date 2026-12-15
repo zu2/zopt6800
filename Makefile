@@ -5,6 +5,7 @@ zopt6800: zopt6800.c instruction.c instruction.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ zopt6800.c instruction.c $(LDLIBS)
 
 test: zopt6800
+	sh tests/flag-limit.sh ./zopt6800
 	sh tests/check.sh ./zopt6800
 
 test-fail-fast: zopt6800

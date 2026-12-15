@@ -1,12 +1,17 @@
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <ctype.h>
+#include <getopt.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include "instruction.h"
+
+#define MAX_FLAG_LIVENESS_LIMIT 128
+
+static int flag_liveness_limit = MAX_FLAG_LIVENESS_LIMIT;
 
 typedef struct Line Line;
 
@@ -661,6 +666,70 @@ static bool remove_unreachable(Program *prog, Line *line)
   return true;
 }
 
+// Both paths share the limit, but each has its own set of flags.
+static bool flags_dead(Line *line, int flags, int *remaining)
+{
+  while (line && *remaining > 0) {
+    (*remaining)--;
+    if (line->locked || line->unsupported || (line->ins.read & flags)) {
+      return false;
+    }
+
+    switch (instructions[line->ins.op].flow) {
+    case NORMAL:
+      flags &= ~line->ins.write;
+      if (!flags) {
+        return true;
+      }
+      break;
+    case JUMP:
+      line = line->target;
+      continue;
+    case BXX:
+    case JXX:
+      if (!flags_dead(line->target, flags, remaining)) {
+        return false;
+      }
+      break;
+    default:
+      return false;
+    }
+    line = line->next;
+  }
+  return false;
+}
+
+static bool remove_tst(Program *prog, Line *line)
+{
+  Line *p = line->next;
+  if (!p || p->locked || p->unsupported) {
+    return false;
+  }
+
+  // These instructions set N, Z and V like TST, but leave C unchanged.
+  Opcode op = line->ins.op;
+  if (p->ins.op == OP_TSTA) {
+    if (op != OP_LDAA && op != OP_STAA && op != OP_ANDA
+        && op != OP_ORAA && op != OP_EORA) {
+      return false;
+    }
+  } else if (p->ins.op == OP_TSTB) {
+    if (op != OP_LDAB && op != OP_STAB && op != OP_ANDB
+        && op != OP_ORAB && op != OP_EORB) {
+      return false;
+    }
+  } else {
+    return false;
+  }
+
+  int remaining = flag_liveness_limit;
+  if (!strncmp(p->comment, ";@", 2) || !flags_dead(p->next, C, &remaining)) {
+    return false;
+  }
+  remove_instruction(prog, p);
+  return true;
+}
+
 static bool peephole(Program *prog)
 {
   bool changed = false;
@@ -668,7 +737,8 @@ static bool peephole(Program *prog)
   while (line) {
     if (!line->locked && !line->unsupported) {
       if (remove_cpx_zero(prog, line) || invert_branch(prog, line)
-          || remove_unreachable(prog, line)) {
+          || remove_unreachable(prog, line)
+          || (flag_liveness_limit && remove_tst(prog, line))) {
         changed = true;
         continue;
       }
@@ -704,13 +774,43 @@ static void output(Line *line)
   }
 }
 
+static void usage(void)
+{
+  fprintf(stderr, "usage: zopt6800 [--dump] [--flag-liveness-limit 0..%d]\n",
+          MAX_FLAG_LIVENESS_LIMIT);
+  exit(2);
+}
+
 int main(int argc, char **argv)
 {
-  bool show = argc == 2 && !strcmp(argv[1], "--dump");
+  static const struct option options[] = {
+    {"dump", no_argument, NULL, 'd'},
+    {"flag-liveness-limit", required_argument, NULL, 'f'},
+    {NULL, 0, NULL, 0}
+  };
 
-  if (argc != 1 && !show) {
-    fprintf(stderr, "usage: zopt6800 [--dump]\n");
-    return 2;
+  bool show = false;
+  int c;
+  while ((c = getopt_long(argc, argv, "", options, NULL)) != -1) {
+    switch (c) {
+    case 'd':
+      show = true;
+      break;
+    case 'f': {
+      char *end;
+      long limit = strtol(optarg, &end, 10);
+      if (!isdigit((unsigned char)*optarg) || *end || limit > MAX_FLAG_LIVENESS_LIMIT) {
+        usage();
+      }
+      flag_liveness_limit = limit;
+      break;
+    }
+    default:
+      usage();
+    }
+  }
+  if (optind != argc) {
+    usage();
   }
 
   char *input = read_input();
