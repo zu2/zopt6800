@@ -1,3 +1,8 @@
+	.export	Rel
+	.export	Cond
+	.export	Back
+	.export	Entry
+	.export	ToLock
 	JMP	End	; forward
 Rel:
 	bra	A
@@ -6,10 +11,9 @@ Cond:
 	jsr	A
 	nop
 A:
-B:	; alias
+	; alias
 	jmp	End
 	.byte	0
-Middle:
 	jmp	End
 	.byte	0
 End:

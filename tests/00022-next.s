@@ -1,3 +1,5 @@
+	.export Test
+	.export Next
         jmp L2
 L0:     bra L1
         ; comment

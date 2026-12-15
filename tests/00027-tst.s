@@ -1,3 +1,4 @@
+	.export Loop
         ldab value
         tstb
         jne L1

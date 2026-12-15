@@ -1,9 +1,7 @@
 	ldx	ptr
 	jeq	End
-L1:
 	jge	End	; test
 	; jump
-L2:
 	beq	L3
 	jmp	End
 L3:

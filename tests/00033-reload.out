@@ -12,7 +12,6 @@
 	ldaa	value
 	bita	#1
 	; comment
-L1:
 	ldaa	value
 	jsr	func
 	ldaa	value

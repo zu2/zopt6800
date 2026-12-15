@@ -1,10 +1,8 @@
-L0:
+	.export	Test
+	.export	Next
 	; comment
 
-L1:
 	; branch
-L2:
-L3:
 	rts
 Test:
 	beq	L4

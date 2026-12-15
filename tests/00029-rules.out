@@ -2,7 +2,6 @@
 	; note
 	pshb
 	ldaa	c
-L1:
 	clrb
 	;@opt off
 	ldaa	e

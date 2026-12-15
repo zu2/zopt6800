@@ -1,3 +1,4 @@
+	.export Test
         jmp Ret
         clrb
         clra

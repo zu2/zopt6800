@@ -1,3 +1,8 @@
+	.export Rel
+	.export Cond
+	.export Back
+	.export Entry
+	.export ToLock
         JMP A  ; forward
 Rel:    bra A
 Cond:   beq A

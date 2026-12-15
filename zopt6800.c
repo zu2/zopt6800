@@ -17,12 +17,6 @@ static int flag_liveness_limit = MAX_FLAG_LIVENESS_LIMIT;
 typedef struct Line Line;
 typedef struct Block Block;
 
-typedef enum {
-  UNREACHED,
-  X_IS_SP_PLUS_1,
-  X_UNKNOWN,
-} XState;
-
 #define MAX_LOCATIONS 16
 
 typedef struct {
@@ -70,7 +64,6 @@ struct Line {
   Line *jump_target;
   Line *final_target;
   bool visited;
-  XState xstate;
   Opcode op;
   AddrMode mode;
   const char *text;  // Original input line
@@ -1331,67 +1324,23 @@ static bool try_imm_to_inh(Line *line)
   return true;
 }
 
-// A merge keeps the larger state. Only TSX and TXS establish X == SP + 1.
-static bool remove_redundant_tsx(Program *prog)
+static bool remove_unused_labels(Program *prog)
 {
-  for (Line *p = prog->head; p; p = p->next) {
-    if (p->op == OP_JMP && p->mode == INDEXED) {
-      return false;
-    }
-    p->xstate = UNREACHED;
-  }
-
-  bool changed;
-  do {
-    changed = false;
-    for (Line *p = prog->head; p; p = p->next) {
-      p->visited = false;
-    }
-
-    XState state = X_UNKNOWN;
-    for (Line *p = prog->head; p; p = p->next) {
-      const Instruction *ins = &instructions[p->op];
-      if (p->locked || p->unsupported || p->op == OP_NONE
-          || ins->flow == DIRECTIVE || ins->flow == CALL || ins->flow == INTERRUPT) {
-        state = X_UNKNOWN;
-      } else if (p->op == OP_LABEL) {
-        p->visited = true;
-        if (p->exported || p->has_other_refs || !is_resolvable_label(p)) {
-          state = X_UNKNOWN;
-        } else if (p->xstate > state) {
-          state = p->xstate;
-        }
-      }
-      p->xstate = state;
-      if (state == UNREACHED) {
-        continue;
-      }
-
-      if (!p->locked && !p->unsupported && (p->op == OP_TSX || p->op == OP_TXS)) {
-        state = X_IS_SP_PLUS_1;
-      } else if (ins->write & (X | S)) {
-        state = X_UNKNOWN;
-      }
-
-      if (p->target && p->target->xstate < state) {
-        p->target->xstate = state;
-        if (p->target->visited) {
-          changed = true;
-        }
-      }
-      if (ins->flow == JUMP || ins->flow == RETURN) {
-        state = UNREACHED;
-      }
-    }
-  } while (changed);
-
+  bool changed = false;
   Line *next;
-  for (Line *p = prog->head; p; p = next) {
-    next = p->next;
-    if (p->op == OP_TSX && p->xstate == X_IS_SP_PLUS_1 && strncmp(p->comment, ";@", 2)) {
-      remove_instruction(prog, p);
-      changed = true;
+  for (Line *line = prog->head; line; line = next) {
+    next = line->next;
+    if (!is_resolvable_label(line) || line->branch_count || line->exported
+        || line->has_other_refs || line->locked || !strncmp(line->comment, ";@", 2)) {
+      continue;
     }
+    if (*line->comment) {
+      line->op = OP_NONE;
+      line->label = "";
+    } else {
+      unlink_line(prog, line);
+    }
+    changed = true;
   }
   return changed;
 }
@@ -1831,6 +1780,8 @@ static bool is_reload(const Line *line)
   const Registers *regs = &line->before;
   const Register *reg;
   switch (line->op) {
+  case OP_TSX:
+    return regs->x_is_sp_plus_1;
   case OP_CLRA:
     return regs->a.value_known && regs->a.value == 0;
   case OP_CLRB:
@@ -1957,6 +1908,7 @@ static void optimize(Program *prog)
 
   for (;;) {
     bool changed = simplify_branches(prog);
+    changed |= remove_unused_labels(prog);
     changed |= peephole(prog);
     if (changed) {
       continue;
@@ -1965,9 +1917,6 @@ static void optimize(Program *prog)
       continue;
     }
     if (flag_liveness_limit && remove_dead_writes(prog)) {
-      continue;
-    }
-    if (remove_redundant_tsx(prog)) {
       continue;
     }
     break;

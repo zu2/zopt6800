@@ -1,8 +1,8 @@
+	.export	Test
 Ret:
 	rts
 Test:
 	jne	End
-Next:
 	bra	End
 	; dead
 	nop

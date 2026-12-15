@@ -1,3 +1,4 @@
+	.export L1
 	sec
 	ldab #1
 	tstb
