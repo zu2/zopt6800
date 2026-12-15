@@ -22,17 +22,13 @@ typedef enum {
   X_UNKNOWN,
 } XState;
 
-typedef struct Location Location;
-
-struct Location {
-  const Line *line;
-  const Location *next;
-};
+#define MAX_LOCATIONS 16
 
 typedef struct {
   bool value_known;
   uint16_t value;
-  const Location *locations;
+  int nlocations;
+  const Line *locations[MAX_LOCATIONS];
 } Register;
 
 typedef struct {
@@ -45,7 +41,6 @@ typedef struct {
 
 struct Line {
   Registers before;
-  Location location;
   Line *prev;
   Line *next;
   int lineno;
@@ -1603,36 +1598,41 @@ static bool remove_dead_writes(Program *prog)
   return changed;
 }
 
-static void add_location(Register *reg, Line *line)
-{
-  size_t base;
-  if (operand_offset(line, &base) < 0) {
-    return;
-  }
-  line->location = (Location){line, reg->locations};
-  reg->locations = &line->location;
-}
-
 static bool has_location(const Register *reg, const Line *line)
 {
-  for (const Location *p = reg->locations; p; p = p->next) {
-    if (!strcmp(p->line->operand, line->operand)) {
+  for (int i = 0; i < reg->nlocations; i++) {
+    if (!strcmp(reg->locations[i]->operand, line->operand)) {
       return true;
     }
   }
   return false;
 }
 
+static void add_location(Register *reg, const Line *line)
+{
+  size_t base;
+  if (reg->nlocations == MAX_LOCATIONS || operand_offset(line, &base) < 0
+      || has_location(reg, line)) {
+    return;
+  }
+  reg->locations[reg->nlocations++] = line;
+}
+
 static void invalidate_locations(Register *reg, const Line *line)
 {
   int writes = instructions[line->op].write;
-  for (const Location *p = reg->locations; p; p = p->next) {
-    if (((writes & X) && p->line->mode == INDEXED)
-        || ((writes & MEM) && ((writes & S) || may_overlap(line, p->line)))) {
-      reg->locations = NULL;
-      return;
+  int n = 0;
+  for (int i = 0; i < reg->nlocations; i++) {
+    const Line *loc = reg->locations[i];
+    if ((writes & X) && loc->mode == INDEXED) {
+      continue;
     }
+    if ((writes & MEM) && ((writes & S) || may_overlap(line, loc))) {
+      continue;
+    }
+    reg->locations[n++] = loc;
   }
+  reg->nlocations = n;
 }
 
 static void update_registers(Registers *regs, Line *line)
@@ -1743,12 +1743,13 @@ static void merge_register(Register *reg, const Register *src)
   if (!src->value_known || reg->value != src->value) {
     reg->value_known = false;
   }
-  for (const Location *p = reg->locations; p; p = p->next) {
-    if (!has_location(src, p->line)) {
-      reg->locations = NULL;
-      break;
+  int n = 0;
+  for (int i = 0; i < reg->nlocations; i++) {
+    if (has_location(src, reg->locations[i])) {
+      reg->locations[n++] = reg->locations[i];
     }
   }
+  reg->nlocations = n;
 }
 
 static void merge_at_label(Registers *regs, Line *label)
@@ -1826,8 +1827,8 @@ static void dump_register_state(const Line *line)
       if (list[i]->value_known) {
         printf("|%c=%u", name, (unsigned)list[i]->value);
       }
-      for (const Location *p = list[i]->locations; p; p = p->next) {
-        printf("|%c=[%s]", name, p->line->operand);
+      for (int j = list[i]->nlocations - 1; j >= 0; j--) {
+        printf("|%c=[%s]", name, list[i]->locations[j]->operand);
       }
     }
     if (regs->ab_equal) {
