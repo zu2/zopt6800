@@ -1,0 +1,50 @@
+	ldaa	#2
+	staa	a
+	inca
+	staa	b
+	inca
+	staa	f
+	tab
+	stab	c
+	decb
+	stab	d
+	tba
+	staa	e
+	deca
+	rts
+
+	ldab	#127
+	stab	a
+	ldab	#128
+	bvs	L1
+	tba
+	staa	b
+	ldaa	#127
+L1:
+	rts
+
+	clrb
+	stab	a
+	decb
+	stab	b
+	incb
+	adca	#0
+	rts
+
+	ldaa	#5
+	staa	a
+	jsr	func
+	ldaa	#6
+	beq	L2
+	inca
+L2:
+	ldab	#6
+	rts
+
+	ldaa	#2
+	staa	a
+	;@opt off
+	ldaa	#3
+	;@opt on
+	ldab	#2
+	rts

@@ -1338,7 +1338,41 @@ static void normalize(Program *prog)
   }
 }
 
-static bool try_imm_to_inh(Line *line)
+// -1 means unknown.
+typedef struct {
+  int a;
+  int b;
+} Constants;
+
+static Opcode shorter_load(Opcode op, int value, Constants regs)
+{
+  // INC from 127 and DEC from 128 set V. A load clears V.
+  if (op == OP_LDAA) {
+    if (regs.b == value) {
+      return OP_TBA;
+    }
+    if (regs.a >= 0 && regs.a != 127 && ((regs.a + 1) & 255) == value) {
+      return OP_INCA;
+    }
+    if (regs.a >= 0 && regs.a != 128 && ((regs.a - 1) & 255) == value) {
+      return OP_DECA;
+    }
+  }
+  if (op == OP_LDAB) {
+    if (regs.a == value) {
+      return OP_TAB;
+    }
+    if (regs.b >= 0 && regs.b != 127 && ((regs.b + 1) & 255) == value) {
+      return OP_INCB;
+    }
+    if (regs.b >= 0 && regs.b != 128 && ((regs.b - 1) & 255) == value) {
+      return OP_DECB;
+    }
+  }
+  return OP_NONE;
+}
+
+static bool try_imm_to_inh(Line *line, Constants regs)
 {
   static const struct {
     Opcode op;
@@ -1368,21 +1402,28 @@ static bool try_imm_to_inh(Line *line)
     return false;
   }
 
+  Opcode op = OP_NONE;
   for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
     if (rules[i].op != line->op || rules[i].value != value) {
       continue;
     }
     int remaining = flag_liveness_limit;
-    if (!registers_dead(line->next, rules[i].flags, &remaining)) {
-      return false;
+    if (registers_dead(line->next, rules[i].flags, &remaining)) {
+      op = rules[i].replacement;
     }
-    line->op = rules[i].replacement;
-    line->opcode = instructions[line->op].name;
-    line->operand = "";
-    line->mode = INHERENT;
-    return true;
+    break;
   }
-  return false;
+  if (op == OP_NONE) {
+    op = shorter_load(line->op, value, regs);
+  }
+  if (op == OP_NONE) {
+    return false;
+  }
+  line->op = op;
+  line->opcode = instructions[op].name;
+  line->operand = "";
+  line->mode = INHERENT;
+  return true;
 }
 
 // A merge keeps the larger state. Only TSX and TXS establish X == SP + 1.
@@ -1524,19 +1565,65 @@ static bool remove_dead_writes(Program *prog)
   return changed;
 }
 
+static int constant_result(const Line *line, int value, int other)
+{
+  switch (line->op) {
+  case OP_LDAA:
+  case OP_LDAB:
+    if (line->mode == IMMEDIATE) {
+      return parse_imm8(line->operand + 1);
+    }
+    break;
+  case OP_CLRA:
+  case OP_CLRB:
+    return 0;
+  case OP_TAB:
+  case OP_TBA:
+    return other;
+  case OP_INCA:
+  case OP_INCB:
+    if (value >= 0) {
+      return (value + 1) & 255;
+    }
+    break;
+  case OP_DECA:
+  case OP_DECB:
+    if (value >= 0) {
+      return (value - 1) & 255;
+    }
+    break;
+  default:
+    break;
+  }
+  return -1;
+}
+
 static void shorten_instructions(Program *prog)
 {
   if (!flag_liveness_limit) {
     return;
   }
+  Constants regs = {-1, -1};
   Line *next;
   for (Line *line = prog->head; line; line = next) {
     next = line->next;
-    if (line->locked || line->unsupported) {
+    Flow flow = instructions[line->op].flow;
+    if (line->locked || line->unsupported || line->op == OP_LABEL || line->op == OP_NONE
+        || !strncmp(line->comment, ";@", 2)
+        || (flow != NORMAL && flow != BXX && flow != JXX)) {
+      regs = (Constants){-1, -1};
       continue;
     }
-    if (try_imm_to_inh(line) && (line->op == OP_CLRA || line->op == OP_CLRB)) {
-      try_remove_load(prog, line, false);
+    if (try_imm_to_inh(line, regs) && (line->op == OP_CLRA || line->op == OP_CLRB)
+        && try_remove_load(prog, line, false)) {
+      continue;
+    }
+    int write = instructions[line->op].write;
+    if (write & A) {
+      regs.a = constant_result(line, regs.a, regs.b);
+    }
+    if (write & B) {
+      regs.b = constant_result(line, regs.b, regs.a);
     }
   }
 }

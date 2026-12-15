@@ -22,6 +22,7 @@ L1:
 
 	ldaa	#0
 	adcb	#1
+	inca
 	ldab	#<256
 	adca	#1
 	anda	#1

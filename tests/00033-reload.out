@@ -6,7 +6,7 @@
 	ldab	#10
 	pshb
 	clc
-	ldab	#11
+	incb
 	pshb
 
 	ldaa	value
