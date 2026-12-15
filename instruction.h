@@ -166,6 +166,7 @@ enum {
   C = 1 << 7,
   H = 1 << 8,
   I = 1 << 9,
+  MEM = 1 << 10,
   NZV = N | Z | V,
   NZVC = NZV | C,
   HNZVC = H | NZVC,

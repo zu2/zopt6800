@@ -1,0 +1,22 @@
+	staa	value
+	stab	value
+	; saved
+	stx	ptr
+
+	ldab	#10
+	clc
+	ldab	#11
+	pshb
+
+	ldaa	value
+	; comment
+	ldaa	value
+L1:
+	ldaa	value
+	jsr	func
+	ldaa	value
+	;@opt off
+	ldaa	value
+	;@opt on
+	ldaa	value
+	ldaa	value	;@keep

@@ -7,12 +7,13 @@ trap 'rm -rf "$tmp"' 0
 # Four elements after TSTB: JEQ, the label, CLRA and CLRB.
 printf 'ldab value\ntstb\njeq L1\nclrb\nL1: clra\n' > "$tmp/in"
 
+opcode=tstb
 check()
 {
     expected=$1
     shift
     "$opt" "$@" < "$tmp/in" > "$tmp/out"
-    test "$(grep -c tstb "$tmp/out")" -eq "$expected"
+    test "$(grep -c "$opcode" "$tmp/out")" -eq "$expected"
 }
 
 invalid()
@@ -27,6 +28,13 @@ check 1 --flag-liveness-limit=3
 check 0 --flag-liveness-limit 4
 check 0 --flag-liveness-limit=128
 check 1 --dump --flag-liveness-limit=128
+
+# INX changes Z. NOP and CLRA must both fit in the search limit.
+opcode=ldab
+printf 'stab buf\ninx\nldab buf\nnop\nclra\n' > "$tmp/in"
+check 1 --flag-liveness-limit 0
+check 1 --flag-liveness-limit 1
+check 0 --flag-liveness-limit 2
 
 invalid --flag-liveness-limit
 invalid --flag-liveness-limit=

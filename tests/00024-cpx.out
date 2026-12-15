@@ -16,9 +16,7 @@ L1:
 	cpx	#0
 	ldx	ptr
 	cpx	#1
-	ldx	ptr
 	cpx	0
-	ldx	ptr
 	inx
 	cpx	#0
 	ldx	ptr

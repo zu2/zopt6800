@@ -968,12 +968,118 @@ static bool remove_tst(Program *prog, Line *line)
   return true;
 }
 
+// Compare decimal X offsets or offsets from the same symbol.
+static int operand_offset(const Line *line, size_t *base)
+{
+  char *p = line->operand;
+  if (line->mode == INDEXED) {
+    *base = 0;
+  } else {
+    char *name = p + (*p == '@');
+    p = skip_symbol(name);
+    if (p == name) {
+      return -1;
+    }
+    *base = p - line->operand;
+    if (!*p) {
+      return 0;
+    }
+    if (*p++ != '+') {
+      return -1;
+    }
+  }
+
+  if (!isdigit((unsigned char)*p) || (*p == '0' && isdigit((unsigned char)p[1]))) {
+    return -1;
+  }
+  char *end;
+  long offset = strtol(p, &end, 10);
+  if (offset > 255 || strcasecmp(end, line->mode == INDEXED ? ",x" : "")) {
+    return -1;
+  }
+  return offset;
+}
+
+static bool may_overlap(const Line *store, const Line *load)
+{
+  size_t a, b;
+  int dst = operand_offset(store, &a);
+  int src = operand_offset(load, &b);
+  if (dst < 0 || src < 0 || a != b || strncmp(store->operand, load->operand, a)) {
+    return true;
+  }
+  int width = (store->op == OP_STX || store->op == OP_STS) ? 2 : 1;
+  int size = load->op == OP_LDX ? 2 : 1;
+  return dst < src + size && src < dst + width;
+}
+
+static bool redundant_load(Line *line)
+{
+  Opcode store;
+  int reg;
+  switch (line->op) {
+  case OP_LDAA:
+    store = OP_STAA;
+    reg = A;
+    break;
+  case OP_LDAB:
+    store = OP_STAB;
+    reg = B;
+    break;
+  case OP_LDX:
+    store = OP_STX;
+    reg = X;
+    break;
+  default:
+    return false;
+  }
+
+  if (!strncmp(line->comment, ";@", 2) || strpbrk(line->operand, ".*")) {
+    return false;
+  }
+
+  int flags = 0;
+  int limit = 16;
+  for (Line *p = line->prev; p && limit > 0; p = p->prev, limit--) {
+    const Instruction *ins = &instructions[p->op];
+    if (p->locked || p->unsupported || p->op == OP_NONE || p->op == OP_LABEL
+        || ins->flow != NORMAL || !strncmp(p->comment, ";@", 2)) {
+      return false;
+    }
+    // LDX 0,X changes the base of the next LDX 0,X.
+    if (line->mode == INDEXED && (ins->write & X)) {
+      return false;
+    }
+    if ((p->op == line->op || p->op == store) && !strcmp(p->operand, line->operand)) {
+      int remaining = flag_liveness_limit;
+      return !flags || flags_dead(line->next, flags, &remaining);
+    }
+    if (ins->write & reg) {
+      return false;
+    }
+    if (line->mode != IMMEDIATE && (ins->write & MEM)) {
+      if ((ins->write & S) || may_overlap(p, line)) {
+        return false;
+      }
+    }
+    flags |= ins->write & NZV;
+  }
+  return false;
+}
+
 static bool peephole(Program *prog)
 {
   bool changed = false;
   Line *line = prog->head;
   while (line) {
     if (!line->locked && !line->unsupported) {
+      if (redundant_load(line)) {
+        Line *next = line->next;
+        remove_instruction(prog, line);
+        line = next;
+        changed = true;
+        continue;
+      }
       if (remove_cpx_zero(prog, line) || invert_branch(prog, line)
           || remove_unreachable(prog, line)
           || (flag_liveness_limit && remove_tst(prog, line))) {
