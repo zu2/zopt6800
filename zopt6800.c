@@ -26,6 +26,7 @@ typedef enum {
 #define MAX_LOCATIONS 16
 
 typedef struct {
+  const char *imm;
   bool value_known;
   uint16_t value;
   int nlocations;
@@ -38,6 +39,9 @@ typedef struct {
   Register x;
   bool ab_equal;
   bool x_is_sp_plus_1;
+  int n_regs;  // Registers whose sign bit matches N
+  int z_regs;  // Registers whose zero test matches Z
+  int clear_flags;  // Flags known to be clear
 } Registers;
 
 struct Block {
@@ -62,8 +66,6 @@ struct Line {
   int branch_count;
   bool locked;
   Line *target;
-  Line *first_branch;
-  Line *next_branch;
   Line *representative;
   Line *jump_target;
   Line *final_target;
@@ -1172,148 +1174,6 @@ static bool may_overlap(const Line *store, const Line *load)
 }
 
 typedef struct {
-  Line *line;
-  Opcode store;
-  int reg;
-  bool follow_branches;
-  int limit;
-  int flags;
-} LoadSearch;
-
-// All paths share the search limit and contribute to the flags to check.
-static bool is_redundant_load(LoadSearch *load, Line *p)
-{
-  Line *line = load->line;
-  for (; p && load->limit > 0; p = p->prev) {
-    load->limit--;
-    if (p == line || p->locked || p->unsupported || p->op == OP_NONE
-        || !strncmp(p->comment, ";@", 2)) {
-      return false;
-    }
-    if (p->op == OP_LABEL) {
-      if (!load->follow_branches || !p->prev || p->exported || p->has_other_refs
-          || !is_resolvable_label(p)) {
-        return false;
-      }
-      for (Line *src = p->first_branch; src; src = src->next_branch) {
-        if (load->limit == 0 || src->locked || src->unsupported
-            || !strncmp(src->comment, ";@", 2)) {
-          return false;
-        }
-        load->limit--;
-        if (!is_redundant_load(load, src->prev)) {
-          return false;
-        }
-      }
-      Flow flow = instructions[p->prev->op].flow;
-      if (flow == JUMP || flow == RETURN) {
-        return p->first_branch != NULL;
-      }
-      continue;
-    }
-    const Instruction *ins = &instructions[p->op];
-    if (ins->flow != NORMAL && ins->flow != BXX && ins->flow != JXX) {
-      return false;
-    }
-    // LDX 0,X changes the base of the next LDX 0,X.
-    if (line->mode == INDEXED && (ins->write & X)) {
-      return false;
-    }
-    if ((p->op == line->op || p->op == load->store) && !strcmp(p->operand, line->operand)) {
-      return true;
-    }
-    if (ins->write & load->reg) {
-      return false;
-    }
-    if (line->mode != INHERENT && line->mode != IMMEDIATE && (ins->write & MEM)) {
-      if ((ins->write & S) || may_overlap(p, line)) {
-        return false;
-      }
-    }
-    load->flags |= ins->write & instructions[line->op].write & CCR;
-  }
-  return false;
-}
-
-static bool try_remove_load(Program *prog, Line *line, bool follow_branches)
-{
-  LoadSearch load = {.line = line, .follow_branches = follow_branches, .limit = 48};
-  switch (line->op) {
-  case OP_CLRA:
-    load.reg = A;
-    break;
-  case OP_CLRB:
-    load.reg = B;
-    break;
-  case OP_LDAA:
-    load.store = OP_STAA;
-    load.reg = A;
-    break;
-  case OP_LDAB:
-    load.store = OP_STAB;
-    load.reg = B;
-    break;
-  case OP_LDX:
-    load.store = OP_STX;
-    load.reg = X;
-    break;
-  default:
-    return false;
-  }
-
-  if (!strncmp(line->comment, ";@", 2) || strpbrk(line->operand, ".*")) {
-    return false;
-  }
-
-  if (!is_redundant_load(&load, line->prev)) {
-    return false;
-  }
-  int remaining = flag_liveness_limit;
-  if (load.flags && !registers_dead(line->next, load.flags, &remaining)) {
-    return false;
-  }
-  remove_instruction(prog, line);
-  return true;
-}
-
-static bool build_branch_sources(Line *head)
-{
-  for (Line *p = head; p; p = p->next) {
-    if (p->op == OP_JMP && p->mode == INDEXED) {
-      return false;
-    }
-    if (p->op == OP_LABEL) {
-      p->first_branch = NULL;
-    }
-  }
-  for (Line *p = head; p; p = p->next) {
-    if (p->target) {
-      p->next_branch = p->target->first_branch;
-      p->target->first_branch = p;
-    }
-  }
-
-  return true;
-}
-
-static bool remove_redundant_loads(Program *prog)
-{
-  if (!build_branch_sources(prog->head)) {
-    return false;
-  }
-
-  bool changed = false;
-  Line *next;
-  for (Line *p = prog->head; p; p = next) {
-    next = p->next;
-    if (!p->locked && !p->unsupported && try_remove_load(prog, p, true)) {
-      changed = true;
-    }
-  }
-  return changed;
-}
-
-typedef struct {
   bool known;
   uint8_t value;
 } Immediate8;
@@ -1567,8 +1427,7 @@ static bool peephole(Program *prog)
   while (line) {
     if (!line->locked && !line->unsupported) {
       Line *prev = line->prev;
-      if (try_remove_load(prog, line, false)
-          || try_remove_cpx_zero(prog, line)
+      if (try_remove_cpx_zero(prog, line)
           || (flag_liveness_limit && try_remove_tst(prog, line))) {
         line = prev ? prev->next : prog->head;
         changed = true;
@@ -1651,6 +1510,15 @@ static void update_registers(Registers *regs, Line *line)
 {
   const Registers *before = &line->before;
   int writes = instructions[line->op].write;
+  regs->n_regs &= ~writes;
+  regs->z_regs &= ~writes;
+  regs->clear_flags &= ~writes;
+  if (writes & N) {
+    regs->n_regs = 0;
+  }
+  if (writes & Z) {
+    regs->z_regs = 0;
+  }
   if (writes & A) {
     regs->a = (Register){0};
   }
@@ -1674,10 +1542,14 @@ static void update_registers(Registers *regs, Line *line)
 
   switch (line->op) {
   case OP_TAB:
+    regs->n_regs = regs->z_regs = A | B;
+    regs->clear_flags |= V;
     regs->b = before->a;
     regs->ab_equal = true;
     break;
   case OP_TBA:
+    regs->n_regs = regs->z_regs = A | B;
+    regs->clear_flags |= V;
     regs->a = before->b;
     regs->ab_equal = true;
     break;
@@ -1686,23 +1558,32 @@ static void update_registers(Registers *regs, Line *line)
     regs->x_is_sp_plus_1 = true;
     break;
   case OP_CLRA:
+    regs->n_regs = regs->z_regs = A;
+    regs->clear_flags |= V | C;
     regs->a = (Register){.value_known = true, .value = 0};
     break;
   case OP_CLRB:
+    regs->n_regs = regs->z_regs = B;
+    regs->clear_flags |= V | C;
     regs->b = (Register){.value_known = true, .value = 0};
     break;
   case OP_INCA:
   case OP_DECA:
+    regs->n_regs = regs->z_regs = A;
     regs->a.value_known = before->a.value_known;
     regs->a.value = (uint8_t)(before->a.value + (line->op == OP_INCA ? 1 : -1));
     break;
   case OP_INCB:
   case OP_DECB:
+    regs->n_regs = regs->z_regs = B;
     regs->b.value_known = before->b.value_known;
     regs->b.value = (uint8_t)(before->b.value + (line->op == OP_INCB ? 1 : -1));
     break;
   case OP_LDAA:
+    regs->n_regs = regs->z_regs = A;
+    regs->clear_flags |= V;
     if (line->mode == IMMEDIATE) {
+      regs->a.imm = line->operand;
       Immediate8 imm = parse_imm8(line->operand + 1);
       regs->a.value_known = imm.known;
       regs->a.value = imm.value;
@@ -1717,7 +1598,10 @@ static void update_registers(Registers *regs, Line *line)
     }
     break;
   case OP_LDAB:
+    regs->n_regs = regs->z_regs = B;
+    regs->clear_flags |= V;
     if (line->mode == IMMEDIATE) {
+      regs->b.imm = line->operand;
       Immediate8 imm = parse_imm8(line->operand + 1);
       regs->b.value_known = imm.known;
       regs->b.value = imm.value;
@@ -1732,18 +1616,46 @@ static void update_registers(Registers *regs, Line *line)
     }
     break;
   case OP_STAA:
+    regs->n_regs = regs->z_regs = A;
+    regs->clear_flags |= V;
     add_location(&regs->a, line);
     break;
   case OP_STAB:
+    regs->n_regs = regs->z_regs = B;
+    regs->clear_flags |= V;
     add_location(&regs->b, line);
     break;
   case OP_LDX:
-    if (line->mode != IMMEDIATE && line->mode != INDEXED) {
+    regs->n_regs = regs->z_regs = X;
+    regs->clear_flags |= V;
+    if (line->mode == IMMEDIATE) {
+      regs->x.imm = line->operand;
+    } else if (line->mode != INDEXED) {
       add_location(&regs->x, line);
     }
     break;
   case OP_STX:
+    regs->n_regs = regs->z_regs = X;
+    regs->clear_flags |= V;
     add_location(&regs->x, line);
+    break;
+  case OP_INX:
+  case OP_DEX:
+    regs->z_regs = X;
+    break;
+  case OP_TSTA:
+    regs->n_regs = regs->z_regs = A;
+    regs->clear_flags |= V | C;
+    break;
+  case OP_TSTB:
+    regs->n_regs = regs->z_regs = B;
+    regs->clear_flags |= V | C;
+    break;
+  case OP_CLC:
+    regs->clear_flags |= C;
+    break;
+  case OP_CLV:
+    regs->clear_flags |= V;
     break;
   default:
     break;
@@ -1753,6 +1665,10 @@ static void update_registers(Registers *regs, Line *line)
 static bool merge_register(Register *reg, const Register *src)
 {
   bool changed = false;
+  if (reg->imm && (!src->imm || strcmp(reg->imm, src->imm))) {
+    reg->imm = NULL;
+    changed = true;
+  }
   if (reg->value_known && (!src->value_known || reg->value != src->value)) {
     changed = true;
     reg->value_known = false;
@@ -1796,6 +1712,7 @@ static Block *build_blocks(Line *head)
       tail = block;
       block->first = line;
     }
+    line->before = (Registers){0};
     line->block = tail;
     tail->last = line;
     if (line->op == OP_JMP && line->mode == INDEXED) {
@@ -1839,6 +1756,13 @@ static bool merge_registers(Block *block, const Registers *src)
   bool changed = merge_register(&regs->a, &src->a);
   changed |= merge_register(&regs->b, &src->b);
   changed |= merge_register(&regs->x, &src->x);
+  if ((regs->n_regs & ~src->n_regs) || (regs->z_regs & ~src->z_regs)
+      || (regs->clear_flags & ~src->clear_flags)) {
+    regs->n_regs &= src->n_regs;
+    regs->z_regs &= src->z_regs;
+    regs->clear_flags &= src->clear_flags;
+    changed = true;
+  }
   if (regs->ab_equal && !src->ab_equal) {
     regs->ab_equal = false;
     changed = true;
@@ -1890,6 +1814,94 @@ static void analyze_registers(Line *head)
       }
     }
   } while (changed);
+
+  for (Line *line = head; line; line = line->next) {
+    line->block = NULL;
+  }
+  while (first) {
+    Block *next = first->next;
+    free(first);
+    first = next;
+  }
+}
+
+// Check the register value only. The caller checks the flags.
+static bool is_reload(const Line *line)
+{
+  const Registers *regs = &line->before;
+  const Register *reg;
+  switch (line->op) {
+  case OP_CLRA:
+    return regs->a.value_known && regs->a.value == 0;
+  case OP_CLRB:
+    return regs->b.value_known && regs->b.value == 0;
+  case OP_LDAA:
+    reg = &regs->a;
+    break;
+  case OP_LDAB:
+    reg = &regs->b;
+    break;
+  case OP_LDX:
+    reg = &regs->x;
+    break;
+  default:
+    return false;
+  }
+
+  if (line->mode != IMMEDIATE) {
+    return has_location(reg, line);
+  }
+  if (reg->imm && !strcmp(reg->imm, line->operand)) {
+    return true;
+  }
+  Immediate8 imm = parse_imm8(line->operand + 1);
+  return reg->value_known && imm.known && reg->value == imm.value;
+}
+
+// Loads clear V. CLRA and CLRB also clear C.
+static int unchanged_flags(const Line *line)
+{
+  const Registers *regs = &line->before;
+  int reg = instructions[line->op].write & (A | B | X);
+  int flags = regs->clear_flags;
+  if (regs->n_regs & reg) {
+    flags |= N;
+  }
+  if (regs->z_regs & reg) {
+    flags |= Z;
+  }
+  return flags;
+}
+
+static bool remove_redundant_loads(Program *prog)
+{
+  analyze_registers(prog->head);
+
+  bool changed = false;
+  bool ccr_valid = true;
+  Line *next;
+  for (Line *line = prog->head; line; line = next) {
+    next = line->next;
+    if (is_register_barrier(line) || strpbrk(line->operand, ".*") || !is_reload(line)) {
+      continue;
+    }
+
+    int flags = instructions[line->op].write & CCR;
+    if (ccr_valid) {
+      flags &= ~unchanged_flags(line);
+    }
+    if (flags) {
+      int remaining = flag_liveness_limit;
+      if (!registers_dead(next, flags, &remaining)) {
+        continue;
+      }
+      // This removal can change the CCR at later instructions and loop entries.
+      ccr_valid = false;
+    }
+    remove_instruction(prog, line);
+    changed = true;
+  }
+  return changed;
 }
 
 static void dump_register_state(const Line *line)
@@ -1934,10 +1946,7 @@ static void shorten_instructions(Program *prog)
       continue;
     }
     line->before = regs;
-    if (try_imm_to_inh(line) && (line->op == OP_CLRA || line->op == OP_CLRB)
-        && try_remove_load(prog, line, false)) {
-      continue;
-    }
+    try_imm_to_inh(line);
     update_registers(&regs, line);
   }
 }
