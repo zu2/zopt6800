@@ -149,7 +149,7 @@ const Instruction instructions[OP_COUNT] = {
   [OP_SETCPU]     = {".setcpu",     .flow = DIRECTIVE},
 };
 
-Opcode lookup(const char *name)
+Opcode lookup_opcode(const char *name)
 {
   static const struct {
     const char *name;
@@ -182,7 +182,7 @@ Opcode lookup(const char *name)
   return OP_NONE;
 }
 
-static int direct_address(const char *p)
+static int is_direct_address(const char *p)
 {
   if (*p == '@') {
     return 1;
@@ -212,7 +212,7 @@ AddrMode address_mode(Opcode op, const char *operand)
     mode = INDEXED;
   } else if (ins->size[RELATIVE]) {
     mode = RELATIVE;
-  } else if (ins->size[DIRECT] && direct_address(operand)) {
+  } else if (ins->size[DIRECT] && is_direct_address(operand)) {
     mode = DIRECT;
   } else {
     mode = EXTENDED;

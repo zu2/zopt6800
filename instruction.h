@@ -185,7 +185,7 @@ typedef struct {
 } Instruction;
 
 extern const Instruction instructions[OP_COUNT];
-Opcode lookup(const char *name);
+Opcode lookup_opcode(const char *name);
 AddrMode address_mode(Opcode op, const char *operand);
 
 #endif

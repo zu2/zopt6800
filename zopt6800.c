@@ -28,22 +28,22 @@ struct Line {
   int lineno;
   bool unsupported;
   bool exported;
-  bool referenced;
-  int branches;
+  bool has_other_refs;
+  int branch_count;
   bool locked;
   Line *target;
-  Line *source;
-  Line *next_source;
+  Line *first_branch;
+  Line *next_branch;
   Line *representative;
   Line *jump_target;
-  Line *destination;
+  Line *final_target;
   bool visited;
   XState xstate;
   Opcode op;
   AddrMode mode;
   const char *text;  // Original input line
   char *label;
-  const char *opcode;
+  const char *mnemonic;
   char *operand;
   char *comment;
 };
@@ -149,7 +149,7 @@ static Line *new_line(const char *text, int lineno)
   line->lineno = lineno;
   line->text = text;
   line->label = "";
-  line->opcode = "";
+  line->mnemonic = "";
   line->operand = "";
   line->comment = "";
   return line;
@@ -180,7 +180,7 @@ static Line *parse_line(char *text, int lineno)
       continue;
     }
 
-    Opcode op = lookup(word);
+    Opcode op = lookup_opcode(word);
     if (op == OP_EQU) {
       fprintf(stderr, "line %d: missing symbol before %s\n", lineno, word);
       exit(1);
@@ -190,7 +190,7 @@ static Line *parse_line(char *text, int lineno)
     if (op == OP_NONE) {
       size_t len = strcspn(p, " \t;");
       char *equ = strndup(p, len);
-      if (lookup(equ) != OP_EQU) {
+      if (lookup_opcode(equ) != OP_EQU) {
         fprintf(stderr, "line %d: unknown instruction: %s\n", lineno, word);
         exit(1);
       }
@@ -200,7 +200,7 @@ static Line *parse_line(char *text, int lineno)
       p = skip_space(p + len);
     }
 
-    line->opcode = word;
+    line->mnemonic = word;
     line->op = op;
     parse_operand(line, p);
     if (line->unsupported || instructions[op].flow == DIRECTIVE) {
@@ -305,8 +305,8 @@ static void add_rule_line(Rule *rule, Program *part, char *p, int lineno, bool *
 {
   Line *line = new_line(p, lineno);
   size_t len = strcspn(p, " \t");
-  line->opcode = strndup(p, len);
-  Opcode op = lookup(line->opcode);
+  line->mnemonic = strndup(p, len);
+  Opcode op = lookup_opcode(line->mnemonic);
   if (op == OP_NONE || instructions[op].flow == DIRECTIVE) {
     rule_error(rule, lineno, "expected instruction");
   }
@@ -549,13 +549,13 @@ static void apply_rules(Program *prog, Rule *rules)
 
     for (Line *p = rule->replacement.head; p; p = p->next) {
       Line *out = new_line(line->text, line->lineno);
-      out->opcode = p->opcode;
+      out->mnemonic = p->mnemonic;
       out->operand = expand_operand(p->operand, vars);
       out->op = p->op;
       out->mode = address_mode(out->op, out->operand);
       if (out->mode == INVALID_MODE || !strcasecmp(out->operand, ",x")) {
         fprintf(stderr, "line %d: invalid addressing mode: %s %s\n",
-                out->lineno, out->opcode, out->operand);
+                out->lineno, out->mnemonic, out->operand);
         rule_error(rule, p->lineno, "invalid replacement");
       }
       append_line(&result, out);
@@ -646,11 +646,11 @@ static bool is_resolvable_label(Line *line)
 static void set_target(Line *line, Line *target)
 {
   if (line->target) {
-    line->target->branches--;
+    line->target->branch_count--;
   }
   line->target = target;
   if (target) {
-    target->branches++;
+    target->branch_count++;
   }
 }
 
@@ -663,7 +663,7 @@ static void resolve_reference(Line *line, Line *label)
   } else if (flow == BXX || flow == JXX || flow == JUMP) {
     set_target(line, label);
   } else {
-    label->referenced = true;
+    label->has_other_refs = true;
   }
 }
 
@@ -699,7 +699,7 @@ static void mark_references(Line *line, Line **labels, size_t count)
       if (p == line->operand && !*end && !line->unsupported) {
         resolve_reference(line, *found);
       } else {
-        (*found)->referenced = true;
+        (*found)->has_other_refs = true;
       }
     }
     p = end;
@@ -772,7 +772,7 @@ static void dump(Line *line)
 
   for (; line; line = line->next) {
     printf("%d|%s|%s|%s|%s", line->lineno, line->label,
-           line->opcode, line->operand, line->comment);
+           line->mnemonic, line->operand, line->comment);
 
     const Instruction *ins = &instructions[line->op];
     if (ins->flow == DIRECTIVE) {
@@ -798,10 +798,10 @@ static void dump(Line *line)
     if (line->target) {
       printf("|target=%d:%s", line->target->lineno, line->target->label);
     }
-    if (line->branches) {
-      printf("|branches=%d", line->branches);
+    if (line->branch_count) {
+      printf("|branches=%d", line->branch_count);
     }
-    if (line->referenced) {
+    if (line->has_other_refs) {
       printf("|referenced");
     }
     if (line->locked) {
@@ -833,7 +833,7 @@ static void remove_instruction(Program *prog, Line *line)
 
   set_target(line, NULL);
   if (*line->comment) {
-    line->opcode = "";
+    line->mnemonic = "";
     line->operand = "";
     line->op = OP_NONE;
     line->mode = INHERENT;
@@ -890,13 +890,13 @@ static Line *follow_jumps(Line *label)
     p = p->jump_target;
   }
 
-  // A visited label without a destination leads to a cycle.
-  Line *dest = p->visited ? p->destination : p;
+  // A visited label without a final target leads to a cycle.
+  Line *dest = p->visited ? p->final_target : p;
   if (!dest) {
     return NULL;
   }
-  while (label->jump_target && !label->destination) {
-    label->destination = dest;
+  while (label->jump_target && !label->final_target) {
+    label->final_target = dest;
     label = label->jump_target;
   }
   return dest;
@@ -908,7 +908,7 @@ static void redirect_jump(Line *line, Line *target)
   set_target(line, target);
 }
 
-static bool shorten_jumps(Program *prog)
+static bool resolve_jump_chains(Program *prog)
 {
   Line *target = NULL;
   for (Line *line = prog->tail; line; line = line->prev) {
@@ -917,7 +917,7 @@ static bool shorten_jumps(Program *prog)
     } else if (line->op == OP_LABEL) {
       line->jump_target = target;
       line->visited = false;
-      line->destination = NULL;
+      line->final_target = NULL;
     } else if (line->op != OP_NONE) {
       target = line->op == OP_JMP ? line->target : NULL;
     }
@@ -978,7 +978,7 @@ static bool try_invert_branch(Program *prog, Line *line)
   }
 
   line->op = ins->inverse;
-  line->opcode = instructions[line->op].name;
+  line->mnemonic = instructions[line->op].name;
   redirect_jump(line, jump->target);
   assert(line->mode == address_mode(line->op, line->operand));
   remove_instruction(prog, jump);
@@ -1161,11 +1161,11 @@ static bool is_redundant_load(LoadSearch *load, Line *p)
       return false;
     }
     if (p->op == OP_LABEL) {
-      if (!load->follow_branches || !p->prev || p->exported || p->referenced
+      if (!load->follow_branches || !p->prev || p->exported || p->has_other_refs
           || !is_resolvable_label(p)) {
         return false;
       }
-      for (Line *src = p->source; src; src = src->next_source) {
+      for (Line *src = p->first_branch; src; src = src->next_branch) {
         if (load->limit == 0 || src->locked || src->unsupported
             || !strncmp(src->comment, ";@", 2)) {
           return false;
@@ -1177,7 +1177,7 @@ static bool is_redundant_load(LoadSearch *load, Line *p)
       }
       Flow flow = instructions[p->prev->op].flow;
       if (flow == JUMP || flow == RETURN) {
-        return p->source != NULL;
+        return p->first_branch != NULL;
       }
       continue;
     }
@@ -1254,13 +1254,13 @@ static bool remove_redundant_loads(Program *prog)
       return false;
     }
     if (p->op == OP_LABEL) {
-      p->source = NULL;
+      p->first_branch = NULL;
     }
   }
   for (Line *p = prog->head; p; p = p->next) {
     if (p->target) {
-      p->next_source = p->target->source;
-      p->target->source = p;
+      p->next_branch = p->target->first_branch;
+      p->target->first_branch = p;
     }
   }
 
@@ -1340,7 +1340,7 @@ static void normalize(Program *prog)
     } else {
       line->op = OP_LDAB;
     }
-    line->opcode = instructions[line->op].name;
+    line->mnemonic = instructions[line->op].name;
   }
 }
 
@@ -1431,7 +1431,7 @@ static bool try_imm_to_inh(Line *line, Constants regs)
     return false;
   }
   line->op = op;
-  line->opcode = instructions[op].name;
+  line->mnemonic = instructions[op].name;
   line->operand = "";
   line->mode = INHERENT;
   return true;
@@ -1462,7 +1462,7 @@ static bool remove_redundant_tsx(Program *prog)
         state = X_UNKNOWN;
       } else if (p->op == OP_LABEL) {
         p->visited = true;
-        if (p->exported || p->referenced || !is_resolvable_label(p)) {
+        if (p->exported || p->has_other_refs || !is_resolvable_label(p)) {
           state = X_UNKNOWN;
         } else if (p->xstate > state) {
           state = p->xstate;
@@ -1505,7 +1505,7 @@ static bool remove_redundant_tsx(Program *prog)
 static bool simplify_branches(Program *prog)
 {
   bool changed = remove_branches_to_next(prog);
-  if (shorten_jumps(prog)) {
+  if (resolve_jump_chains(prog)) {
     remove_branches_to_next(prog);
     changed = true;
   }
@@ -1680,10 +1680,10 @@ static void output(Line *line)
       printf("%s:", line->label);
       break;
     case OP_EQU:
-      printf("%s\t%s", line->label, line->opcode);
+      printf("%s\t%s", line->label, line->mnemonic);
       break;
     default:
-      printf("\t%s", line->opcode);
+      printf("\t%s", line->mnemonic);
       break;
     }
     if (*line->operand) {
@@ -1712,16 +1712,16 @@ int main(int argc, char **argv)
     {NULL, 0, NULL, 0}
   };
 
-  const char *path = NULL;
-  bool show = false;
+  const char *rules_path = NULL;
+  bool dump_only = false;
   int c;
   while ((c = getopt_long(argc, argv, "", options, NULL)) != -1) {
     switch (c) {
     case 'r':
-      path = optarg;
+      rules_path = optarg;
       break;
     case 'd':
-      show = true;
+      dump_only = true;
       break;
     case 'f': {
       char *end;
@@ -1744,11 +1744,11 @@ int main(int argc, char **argv)
   Program prog = read_lines(input);
 
   mark_locked_lines(prog.head);
-  if (path) {
-    apply_rules(&prog, read_rules(path));
+  if (rules_path) {
+    apply_rules(&prog, read_rules(rules_path));
   }
   resolve_labels(prog.head);
-  if (show) {
+  if (dump_only) {
     dump(prog.head);
   } else {
     optimize(&prog);
