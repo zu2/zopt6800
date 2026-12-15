@@ -1,0 +1,16 @@
+1|ldab|#3
+2|beq|L1|B=3
+3|jsr|_f|B=3
+4||
+4|nop|
+5|ldaa|#5
+6|bne|L2|A=5
+7|inca||A=5
+8|rts||A=6
+9|||A=5
+9|tab||A=5
+10|jmp|L3|A=5|B=5|A=B
+11|clrb|
+12|rts||B=0
+13|||A=5|B=5|A=B
+13|nop||A=5|B=5|A=B
