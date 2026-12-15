@@ -1,0 +1,34 @@
+	ldx	ptr
+	jeq	End
+L1:
+	jge	End	; test
+	; jump
+L2:
+	beq	L3
+	jmp	End
+L3:
+	jeq	L4
+	jmp	End,x
+L4:
+	jeq	L5
+	jmp	external
+L5:
+	jeq	L6
+	jmp	End	;@opt off
+L6:
+	jeq	L7
+	; comment
+	jmp	End
+L7:
+	jeq	L8
+	jmp	End
+	nop
+L8:
+	;@opt off
+	jeq	L9
+	jmp	End
+L9:
+	nop
+	;@opt on
+End:
+	rts

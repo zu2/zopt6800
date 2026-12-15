@@ -27,7 +27,7 @@ struct Line {
   Decoded ins;
   const char *text;  // Original input line
   char *label;
-  char *opcode;
+  const char *opcode;
   char *operand;
   char *comment;
 };
@@ -612,12 +612,40 @@ static bool remove_cpx_zero(Program *prog, Line *line)
   return true;
 }
 
+static bool invert_branch(Program *prog, Line *line)
+{
+  const Instruction *ins = &instructions[line->ins.op];
+  if (ins->flow != JXX || !line->target) {
+    return false;
+  }
+
+  Line *jump = line->next;
+  if (!jump || jump->locked || jump->unsupported) {
+    return false;
+  }
+  if (jump->ins.op != OP_JMP || !jump->target) {
+    return false;
+  }
+  if (jump->next != line->target || !strncmp(jump->comment, ";@", 2)) {
+    return false;
+  }
+
+  Opcode op = ins->inverse;
+  line->opcode = instructions[op].name;
+  redirect_jump(line, jump->target);
+  line->ins = decode(op, line->operand, line->lineno);
+  remove_instruction(prog, jump);
+  return true;
+}
+
 static void peephole(Program *prog)
 {
   Line *line = prog->head;
   while (line) {
-    if (!line->locked && !line->unsupported && remove_cpx_zero(prog, line)) {
-      continue;
+    if (!line->locked && !line->unsupported) {
+      if (remove_cpx_zero(prog, line) || invert_branch(prog, line)) {
+        continue;
+      }
     }
     line = line->next;
   }
