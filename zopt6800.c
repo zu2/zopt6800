@@ -31,6 +31,8 @@ struct Line {
   int branches;
   bool locked;
   Line *target;
+  Line *source;
+  Line *next_source;
   Line *representative;
   Line *jump_target;
   Line *destination;
@@ -1134,22 +1136,85 @@ static bool may_overlap(const Line *store, const Line *load)
   return dst < src + size && src < dst + width;
 }
 
-static bool try_remove_load(Program *prog, Line *line)
-{
+typedef struct {
+  Line *line;
   Opcode store;
   int reg;
+  bool follow_branches;
+  int limit;
+  int flags;
+} LoadSearch;
+
+// All paths share the search limit and contribute to the flags to check.
+static bool is_redundant_load(LoadSearch *load, Line *p)
+{
+  Line *line = load->line;
+  for (; p && load->limit > 0; p = p->prev) {
+    load->limit--;
+    if (p == line || p->locked || p->unsupported || p->op == OP_NONE
+        || !strncmp(p->comment, ";@", 2)) {
+      return false;
+    }
+    if (p->op == OP_LABEL) {
+      if (!load->follow_branches || !p->prev || p->exported || p->referenced
+          || !is_resolvable_label(p)) {
+        return false;
+      }
+      for (Line *src = p->source; src; src = src->next_source) {
+        if (load->limit == 0 || src->locked || src->unsupported
+            || !strncmp(src->comment, ";@", 2)) {
+          return false;
+        }
+        load->limit--;
+        if (!is_redundant_load(load, src->prev)) {
+          return false;
+        }
+      }
+      Flow flow = instructions[p->prev->op].flow;
+      if (flow == JUMP || flow == RETURN) {
+        return p->source != NULL;
+      }
+      continue;
+    }
+    const Instruction *ins = &instructions[p->op];
+    if (ins->flow != NORMAL && ins->flow != BXX && ins->flow != JXX) {
+      return false;
+    }
+    // LDX 0,X changes the base of the next LDX 0,X.
+    if (line->mode == INDEXED && (ins->write & X)) {
+      return false;
+    }
+    if ((p->op == line->op || p->op == load->store) && !strcmp(p->operand, line->operand)) {
+      return true;
+    }
+    if (ins->write & load->reg) {
+      return false;
+    }
+    if (line->mode != IMMEDIATE && (ins->write & MEM)) {
+      if ((ins->write & S) || may_overlap(p, line)) {
+        return false;
+      }
+    }
+    load->flags |= ins->write & NZV;
+  }
+  return false;
+}
+
+static bool try_remove_load(Program *prog, Line *line, bool follow_branches)
+{
+  LoadSearch load = {.line = line, .follow_branches = follow_branches, .limit = 16};
   switch (line->op) {
   case OP_LDAA:
-    store = OP_STAA;
-    reg = A;
+    load.store = OP_STAA;
+    load.reg = A;
     break;
   case OP_LDAB:
-    store = OP_STAB;
-    reg = B;
+    load.store = OP_STAB;
+    load.reg = B;
     break;
   case OP_LDX:
-    store = OP_STX;
-    reg = X;
+    load.store = OP_STX;
+    load.reg = X;
     break;
   default:
     return false;
@@ -1159,40 +1224,44 @@ static bool try_remove_load(Program *prog, Line *line)
     return false;
   }
 
-  int flags = 0;
-  int limit = 16;
-  for (Line *p = line->prev; p && limit > 0; p = p->prev, limit--) {
-    const Instruction *ins = &instructions[p->op];
-    if (p->locked || p->unsupported || p->op == OP_NONE || p->op == OP_LABEL
-        || !strncmp(p->comment, ";@", 2)) {
-      return false;
-    }
-    if (ins->flow != NORMAL && ins->flow != BXX && ins->flow != JXX) {
-      return false;
-    }
-    // LDX 0,X changes the base of the next LDX 0,X.
-    if (line->mode == INDEXED && (ins->write & X)) {
-      return false;
-    }
-    if ((p->op == line->op || p->op == store) && !strcmp(p->operand, line->operand)) {
-      int remaining = flag_liveness_limit;
-      if (flags && !flags_dead(line->next, flags, &remaining)) {
-        return false;
-      }
-      remove_instruction(prog, line);
-      return true;
-    }
-    if (ins->write & reg) {
-      return false;
-    }
-    if (line->mode != IMMEDIATE && (ins->write & MEM)) {
-      if ((ins->write & S) || may_overlap(p, line)) {
-        return false;
-      }
-    }
-    flags |= ins->write & NZV;
+  if (!is_redundant_load(&load, line->prev)) {
+    return false;
   }
-  return false;
+  int remaining = flag_liveness_limit;
+  if (load.flags && !flags_dead(line->next, load.flags, &remaining)) {
+    return false;
+  }
+  remove_instruction(prog, line);
+  return true;
+}
+
+// Branch sources are valid only during this pass, which removes loads only.
+static bool remove_redundant_loads(Program *prog)
+{
+  for (Line *p = prog->head; p; p = p->next) {
+    if (p->op == OP_JMP && p->mode == INDEXED) {
+      return false;
+    }
+    if (p->op == OP_LABEL) {
+      p->source = NULL;
+    }
+  }
+  for (Line *p = prog->head; p; p = p->next) {
+    if (p->target) {
+      p->next_source = p->target->source;
+      p->target->source = p;
+    }
+  }
+
+  bool changed = false;
+  Line *next;
+  for (Line *p = prog->head; p; p = next) {
+    next = p->next;
+    if (!p->locked && !p->unsupported && try_remove_load(prog, p, true)) {
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 // Return -1 for expressions and out-of-range constants.
@@ -1360,7 +1429,7 @@ static bool peephole(Program *prog)
   while (line) {
     if (!line->locked && !line->unsupported) {
       Line *prev = line->prev;
-      if (try_remove_load(prog, line)
+      if (try_remove_load(prog, line, false)
           || try_remove_cpx_zero(prog, line)
           || try_invert_branch(prog, line)
           || try_remove_unreachable(prog, line)
@@ -1462,7 +1531,8 @@ int main(int argc, char **argv)
       if (shorten_jumps(&prog)) {
         remove_branches_to_next(&prog);
       }
-    } while (peephole(&prog) || remove_redundant_tsx(&prog));
+    } while (peephole(&prog) || remove_redundant_loads(&prog)
+             || remove_redundant_tsx(&prog));
     output(prog.head);
   }
 

@@ -1,0 +1,14 @@
+	ldab buf
+L1:
+	ldab buf
+	nop
+	bne L1
+	rts
+
+	ldab buf
+L2:
+	ldab buf
+	incb
+	stab buf
+	bne L2
+	rts

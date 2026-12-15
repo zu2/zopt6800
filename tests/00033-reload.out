@@ -12,7 +12,6 @@
 	; comment
 	ldaa	value
 L1:
-	ldaa	value
 	jsr	func
 	ldaa	value
 	;@opt off
