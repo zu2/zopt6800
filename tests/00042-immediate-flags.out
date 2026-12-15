@@ -1,0 +1,21 @@
+	ldab	#0
+	rolb
+	subb	#1
+	sbca	#0
+	addb	#1
+	clc
+	daa
+	adda	#1
+	tpa
+	addb	#1
+	jsr	half
+	decb
+	jsr	half
+	inca
+	jsr	func
+	eorb	#255
+	bcs	L1
+	clrb
+L1:
+	addb	#1
+	rts

@@ -363,6 +363,7 @@ static bool read_flag_directive(char *p)
     for (; *mask; mask++) {
       int bit;
       switch (*mask) {
+      case 'H': bit = H; break;
       case 'N': bit = N; break;
       case 'Z': bit = Z; break;
       case 'V': bit = V; break;
@@ -912,7 +913,7 @@ static bool shorten_jumps(Program *prog)
   return changed;
 }
 
-static bool remove_cpx_zero(Program *prog, Line *line)
+static bool try_remove_cpx_zero(Program *prog, Line *line)
 {
   // On the MC6800, LDX and STX set N, Z and V just like CPX #0.
   if (line->op != OP_LDX && line->op != OP_STX) {
@@ -934,7 +935,7 @@ static bool remove_cpx_zero(Program *prog, Line *line)
   return true;
 }
 
-static bool invert_branch(Program *prog, Line *line)
+static bool try_invert_branch(Program *prog, Line *line)
 {
   const Instruction *ins = &instructions[line->op];
   if (ins->flow != JXX || !line->target) {
@@ -960,7 +961,7 @@ static bool invert_branch(Program *prog, Line *line)
   return true;
 }
 
-static bool remove_unreachable(Program *prog, Line *line)
+static bool try_remove_unreachable(Program *prog, Line *line)
 {
   Flow flow = instructions[line->op].flow;
   if (flow != JUMP && flow != RETURN) {
@@ -1028,7 +1029,7 @@ static bool flags_dead(Line *line, int flags, int *remaining)
   return false;
 }
 
-static bool remove_tst(Program *prog, Line *line)
+static bool try_remove_tst(Program *prog, Line *line)
 {
   Line *p = line->next;
   if (!p || p->locked || p->unsupported) {
@@ -1104,7 +1105,7 @@ static bool may_overlap(const Line *store, const Line *load)
   return dst < src + size && src < dst + width;
 }
 
-static bool redundant_load(Line *line)
+static bool try_remove_load(Program *prog, Line *line)
 {
   Opcode store;
   int reg;
@@ -1143,7 +1144,11 @@ static bool redundant_load(Line *line)
     }
     if ((p->op == line->op || p->op == store) && !strcmp(p->operand, line->operand)) {
       int remaining = flag_liveness_limit;
-      return !flags || flags_dead(line->next, flags, &remaining);
+      if (flags && !flags_dead(line->next, flags, &remaining)) {
+        return false;
+      }
+      remove_instruction(prog, line);
+      return true;
     }
     if (ins->write & reg) {
       return false;
@@ -1158,22 +1163,113 @@ static bool redundant_load(Line *line)
   return false;
 }
 
+// Return -1 for expressions and out-of-range constants.
+static int parse_imm8(const char *p)
+{
+  char part = *p;
+  if (part == '<' || part == '>') {
+    p++;
+  }
+  bool negative = *p == '-';
+  if (negative) {
+    p++;
+  }
+  int base = 10;
+  if (*p == '$') {
+    base = 16;
+    p++;
+  } else if (!strncasecmp(p, "0x", 2)) {
+    base = 16;
+    p += 2;
+  } else if (*p == '0' && p[1]) {
+    return -1;
+  }
+
+  if (!isxdigit((unsigned char)*p)) {
+    return -1;
+  }
+  char *end;
+  long value = strtol(p, &end, base);
+  if (*end || value > (negative ? 32768 : 65535)) {
+    return -1;
+  }
+  if (negative) {
+    value = -value;
+  }
+  if (part == '>') {
+    return ((unsigned long)value >> 8) & 255;
+  }
+  if (part != '<' && (value < -128 || value > 255)) {
+    return -1;
+  }
+  return value & 255;
+}
+
+static bool try_imm_to_inh(Line *line)
+{
+  static const struct {
+    Opcode op;
+    int value;
+    Opcode replacement;
+    int flags;
+  } rules[] = {
+    {OP_LDAA,   0, OP_CLRA, C},
+    {OP_LDAB,   0, OP_CLRB, C},
+    {OP_ADDA,   1, OP_INCA, H | C},
+    {OP_ADDB,   1, OP_INCB, H | C},
+    {OP_SUBA,   1, OP_DECA, C},
+    {OP_SUBB,   1, OP_DECB, C},
+    {OP_ADDA, 255, OP_DECA, H | C},
+    {OP_ADDB, 255, OP_DECB, H | C},
+    {OP_SUBA, 255, OP_INCA, C},
+    {OP_SUBB, 255, OP_INCB, C},
+    {OP_ANDA,   0, OP_CLRA, C},
+    {OP_ANDB,   0, OP_CLRB, C},
+    {OP_EORA, 255, OP_COMA, C},
+    {OP_EORB, 255, OP_COMB, C},
+  };
+
+  if (line->mode != IMMEDIATE || !strncmp(line->comment, ";@", 2)) {
+    return false;
+  }
+  int value = parse_imm8(line->operand + 1);
+  if (value < 0) {
+    return false;
+  }
+
+  for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
+    if (rules[i].op != line->op || rules[i].value != value) {
+      continue;
+    }
+    int remaining = flag_liveness_limit;
+    if (!flags_dead(line->next, rules[i].flags, &remaining)) {
+      return false;
+    }
+    line->op = rules[i].replacement;
+    line->opcode = instructions[line->op].name;
+    line->operand = "";
+    line->mode = INHERENT;
+    return true;
+  }
+  return false;
+}
+
+// Each try_ function returns true only after a change.
+// It may remove line or a later instruction, but must leave line->prev in place.
 static bool peephole(Program *prog)
 {
   bool changed = false;
   Line *line = prog->head;
   while (line) {
     if (!line->locked && !line->unsupported) {
-      if (redundant_load(line)) {
-        Line *next = line->next;
-        remove_instruction(prog, line);
-        line = next;
-        changed = true;
-        continue;
-      }
-      if (remove_cpx_zero(prog, line) || invert_branch(prog, line)
-          || remove_unreachable(prog, line)
-          || (flag_liveness_limit && remove_tst(prog, line))) {
+      Line *prev = line->prev;
+      if (try_remove_load(prog, line)
+          || try_remove_cpx_zero(prog, line)
+          || try_invert_branch(prog, line)
+          || try_remove_unreachable(prog, line)
+          || (flag_liveness_limit && try_remove_tst(prog, line))
+          || (flag_liveness_limit && try_imm_to_inh(line))) {
+        line = prev ? prev->next : prog->head;
         changed = true;
         continue;
       }

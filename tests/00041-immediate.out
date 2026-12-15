@@ -1,0 +1,15 @@
+	clra	; zero
+	clrb
+	inca
+	incb
+	deca
+	decb
+	deca
+	decb
+	inca
+	incb
+	clra
+	clrb
+	coma
+	comb
+	aba

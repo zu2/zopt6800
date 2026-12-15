@@ -36,6 +36,11 @@ check 1 --flag-liveness-limit 0
 check 1 --flag-liveness-limit 1
 check 0 --flag-liveness-limit 2
 
+opcode=clrb
+printf 'ldab #0\nclra\n' > "$tmp/in"
+check 0 --flag-liveness-limit 0
+check 1 --flag-liveness-limit 1
+
 invalid --flag-liveness-limit
 invalid --flag-liveness-limit=
 invalid --flag-liveness-limit -1
