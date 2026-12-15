@@ -15,6 +15,12 @@ static int flag_liveness_limit = MAX_FLAG_LIVENESS_LIMIT;
 
 typedef struct Line Line;
 
+typedef enum {
+  UNREACHED,
+  X_IS_SP_PLUS_1,
+  X_UNKNOWN,
+} XState;
+
 struct Line {
   Line *prev;
   Line *next;
@@ -29,6 +35,7 @@ struct Line {
   Line *jump_target;
   Line *destination;
   bool visited;
+  XState xstate;
   Opcode op;
   AddrMode mode;
   const char *text;  // Original input line
@@ -1276,6 +1283,71 @@ static bool try_imm_to_inh(Line *line)
   return false;
 }
 
+// A merge keeps the larger state. Only TSX and TXS establish X == SP + 1.
+static bool remove_redundant_tsx(Program *prog)
+{
+  for (Line *p = prog->head; p; p = p->next) {
+    if (p->op == OP_JMP && p->mode == INDEXED) {
+      return false;
+    }
+    p->xstate = UNREACHED;
+  }
+
+  bool changed;
+  do {
+    changed = false;
+    for (Line *p = prog->head; p; p = p->next) {
+      p->visited = false;
+    }
+
+    XState state = X_UNKNOWN;
+    for (Line *p = prog->head; p; p = p->next) {
+      const Instruction *ins = &instructions[p->op];
+      if (p->locked || p->unsupported || p->op == OP_NONE
+          || ins->flow == DIRECTIVE || ins->flow == CALL || ins->flow == INTERRUPT) {
+        state = X_UNKNOWN;
+      } else if (p->op == OP_LABEL) {
+        p->visited = true;
+        if (p->exported || p->referenced || !is_resolvable_label(p)) {
+          state = X_UNKNOWN;
+        } else if (p->xstate > state) {
+          state = p->xstate;
+        }
+      }
+      p->xstate = state;
+      if (state == UNREACHED) {
+        continue;
+      }
+
+      if (!p->locked && !p->unsupported && (p->op == OP_TSX || p->op == OP_TXS)) {
+        state = X_IS_SP_PLUS_1;
+      } else if (ins->write & (X | S)) {
+        state = X_UNKNOWN;
+      }
+
+      if (p->target && p->target->xstate < state) {
+        p->target->xstate = state;
+        if (p->target->visited) {
+          changed = true;
+        }
+      }
+      if (ins->flow == JUMP || ins->flow == RETURN) {
+        state = UNREACHED;
+      }
+    }
+  } while (changed);
+
+  Line *next;
+  for (Line *p = prog->head; p; p = next) {
+    next = p->next;
+    if (p->op == OP_TSX && p->xstate == X_IS_SP_PLUS_1 && strncmp(p->comment, ";@", 2)) {
+      remove_instruction(prog, p);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 // Each try_ function returns true only after a change.
 // It may remove line or a later instruction, but must leave line->prev in place.
 static bool peephole(Program *prog)
@@ -1387,7 +1459,7 @@ int main(int argc, char **argv)
       if (shorten_jumps(&prog)) {
         remove_branches_to_next(&prog);
       }
-    } while (peephole(&prog));
+    } while (peephole(&prog) || remove_redundant_tsx(&prog));
     output(prog.head);
   }
 

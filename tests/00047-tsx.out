@@ -1,0 +1,19 @@
+	tsx
+	inc	1,x
+	bne	L1
+	inc	0,x
+L1:
+	ldab	0,x
+	beq	L2
+	ldx	_p
+L2:
+	tsx
+	bne	L3
+	psha
+L3:
+	tsx
+	txs
+	jsr	_f
+	tsx
+	; keep this comment
+	rts
