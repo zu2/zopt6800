@@ -30,3 +30,7 @@ L1:
 L2:
 	clra
 	rts
+
+	clra
+	clrb
+	rts

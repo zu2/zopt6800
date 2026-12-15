@@ -1426,6 +1426,28 @@ static bool remove_redundant_tsx(Program *prog)
   return changed;
 }
 
+static bool simplify_branches(Program *prog)
+{
+  bool changed = remove_branches_to_next(prog);
+  if (shorten_jumps(prog)) {
+    remove_branches_to_next(prog);
+    changed = true;
+  }
+
+  for (Line *line = prog->head; line; line = line->next) {
+    if (line->locked || line->unsupported) {
+      continue;
+    }
+    if (try_invert_branch(prog, line)) {
+      changed = true;
+    }
+    while (try_remove_unreachable(prog, line)) {
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 // Each try_ function returns true only after a change.
 // It may remove line or a later instruction, but must leave line->prev in place.
 static bool peephole(Program *prog)
@@ -1437,10 +1459,7 @@ static bool peephole(Program *prog)
       Line *prev = line->prev;
       if (try_remove_load(prog, line, false)
           || try_remove_cpx_zero(prog, line)
-          || try_invert_branch(prog, line)
-          || try_remove_unreachable(prog, line)
-          || (flag_liveness_limit && try_remove_tst(prog, line))
-          || (flag_liveness_limit && try_imm_to_inh(line))) {
+          || (flag_liveness_limit && try_remove_tst(prog, line))) {
         line = prev ? prev->next : prog->head;
         changed = true;
         continue;
@@ -1449,6 +1468,42 @@ static bool peephole(Program *prog)
     line = line->next;
   }
   return changed;
+}
+
+static void shorten_instructions(Program *prog)
+{
+  if (!flag_liveness_limit) {
+    return;
+  }
+  Line *next;
+  for (Line *line = prog->head; line; line = next) {
+    next = line->next;
+    if (line->locked || line->unsupported) {
+      continue;
+    }
+    if (try_imm_to_inh(line) && (line->op == OP_CLRA || line->op == OP_CLRB)) {
+      try_remove_load(prog, line, false);
+    }
+  }
+}
+
+static void optimize(Program *prog)
+{
+  for (;;) {
+    bool changed = simplify_branches(prog);
+    changed |= peephole(prog);
+    if (changed) {
+      continue;
+    }
+    if (remove_redundant_loads(prog)) {
+      continue;
+    }
+    if (remove_redundant_tsx(prog)) {
+      continue;
+    }
+    break;
+  }
+  shorten_instructions(prog);
 }
 
 static void output(Line *line)
@@ -1532,13 +1587,7 @@ int main(int argc, char **argv)
   if (show) {
     dump(prog.head);
   } else {
-    do {
-      remove_branches_to_next(&prog);
-      if (shorten_jumps(&prog)) {
-        remove_branches_to_next(&prog);
-      }
-    } while (peephole(&prog) || remove_redundant_loads(&prog)
-             || remove_redundant_tsx(&prog));
+    optimize(&prog);
     output(prog.head);
   }
 

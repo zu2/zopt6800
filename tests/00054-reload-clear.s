@@ -32,3 +32,8 @@ L1:
 L2:
 	clra
 	rts
+
+	clra
+	ldaa #0
+	clrb
+	rts
