@@ -1,0 +1,37 @@
+	ldab	value
+	ldaa	#11
+	beq	L1
+	staa	result
+L1:
+	rts
+
+	ldab	#3
+	ldaa	#4
+	rts
+
+	clra
+	ldaa	value
+	adcb	#0
+	rts
+
+	ldaa	#1
+	inx
+	bne	L2
+	ldaa	#2
+	rts
+L2:
+	staa	result
+	rts
+
+	inx
+	bne	L3
+	ldab	#2
+	rts
+L3:
+	ldab	#3
+	rts
+
+	ldaa	#5
+	jsr	func
+	ldaa	#6
+	rts

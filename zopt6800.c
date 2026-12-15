@@ -1007,31 +1007,35 @@ static bool try_remove_unreachable(Program *prog, Line *line)
   return true;
 }
 
-// Both paths share the limit, but each has its own set of flags.
-static bool flags_dead(Line *line, int flags, int *remaining)
+// Both paths share the limit, but each has its own set of registers.
+static bool registers_dead(Line *line, int regs, int *remaining)
 {
   while (line && *remaining > 0) {
     (*remaining)--;
-    if (line->locked || line->unsupported || (registers_read(line) & flags)) {
+    if (line->locked || line->unsupported || (registers_read(line) & regs)) {
       return false;
     }
 
-    switch (instructions[line->op].flow) {
+    Flow flow = instructions[line->op].flow;
+    if ((flow == CALL || flow == RETURN) && (regs & ~CCR)) {
+      return false;
+    }
+    switch (flow) {
     case CALL:
       if (line->mode == INDEXED || !*line->operand || *skip_symbol(line->operand)) {
         return false;
       }
       for (CallFlags *c = calls; c; c = c->next) {
         if (!strcmp(c->name, line->operand)) {
-          return !(c->flags & flags);
+          return !(c->flags & regs);
         }
       }
-      return !(default_flags & flags);
+      return !(default_flags & regs);
     case RETURN:
-      return line->op == OP_RTS && !(return_flags & flags);
+      return line->op == OP_RTS && !(return_flags & regs);
     case NORMAL:
-      flags &= ~instructions[line->op].write;
-      if (!flags) {
+      regs &= ~instructions[line->op].write;
+      if (!regs) {
         return true;
       }
       break;
@@ -1040,7 +1044,7 @@ static bool flags_dead(Line *line, int flags, int *remaining)
       continue;
     case BXX:
     case JXX:
-      if (!flags_dead(line->target, flags, remaining)) {
+      if (!registers_dead(line->target, regs, remaining)) {
         return false;
       }
       break;
@@ -1076,7 +1080,7 @@ static bool try_remove_tst(Program *prog, Line *line)
   }
 
   int remaining = flag_liveness_limit;
-  if (!strncmp(p->comment, ";@", 2) || !flags_dead(p->next, C, &remaining)) {
+  if (!strncmp(p->comment, ";@", 2) || !registers_dead(p->next, C, &remaining)) {
     return false;
   }
   remove_instruction(prog, p);
@@ -1234,7 +1238,7 @@ static bool try_remove_load(Program *prog, Line *line, bool follow_branches)
     return false;
   }
   int remaining = flag_liveness_limit;
-  if (load.flags && !flags_dead(line->next, load.flags, &remaining)) {
+  if (load.flags && !registers_dead(line->next, load.flags, &remaining)) {
     return false;
   }
   remove_instruction(prog, line);
@@ -1369,7 +1373,7 @@ static bool try_imm_to_inh(Line *line)
       continue;
     }
     int remaining = flag_liveness_limit;
-    if (!flags_dead(line->next, rules[i].flags, &remaining)) {
+    if (!registers_dead(line->next, rules[i].flags, &remaining)) {
       return false;
     }
     line->op = rules[i].replacement;
@@ -1490,6 +1494,36 @@ static bool peephole(Program *prog)
   return changed;
 }
 
+static bool remove_dead_writes(Program *prog)
+{
+  bool changed = false;
+  Line *prev;
+  for (Line *line = prog->tail; line; line = prev) {
+    prev = line->prev;
+    if (line->locked || line->unsupported || !strncmp(line->comment, ";@", 2)) {
+      continue;
+    }
+    switch (line->op) {
+    case OP_LDAA:
+    case OP_LDAB:
+    case OP_CLRA:
+    case OP_CLRB:
+    case OP_TAB:
+    case OP_TBA:
+      break;
+    default:
+      continue;
+    }
+
+    int remaining = flag_liveness_limit;
+    if (registers_dead(line->next, instructions[line->op].write, &remaining)) {
+      remove_instruction(prog, line);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 static void shorten_instructions(Program *prog)
 {
   if (!flag_liveness_limit) {
@@ -1518,6 +1552,9 @@ static void optimize(Program *prog)
       continue;
     }
     if (remove_redundant_loads(prog)) {
+      continue;
+    }
+    if (flag_liveness_limit && remove_dead_writes(prog)) {
       continue;
     }
     if (remove_redundant_tsx(prog)) {

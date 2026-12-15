@@ -1,5 +1,6 @@
 	ldaa a ; note
 	ldab b
+	pshb
 	ldaa c
 L1:	ldab d
 ;@opt off

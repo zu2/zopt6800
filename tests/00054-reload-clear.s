@@ -13,11 +13,13 @@
 	adca #0
 
 	clra
+	psha
 	sec
 	clra
 	adcb #0
 
 	clrb
+	pshb
 	ldaa value
 	clrb
 	beq L1

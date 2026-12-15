@@ -15,7 +15,6 @@ L2:
 	bne	L3
 	rolb
 L3:
-	clra
 	ldaa	value
 	tsta
 	jsr	func
@@ -27,7 +26,6 @@ Loop:
 	tstb
 Again:
 	bne	Again
-	clra
 	eorb	#1
 	jmp	L4
 	.byte	0

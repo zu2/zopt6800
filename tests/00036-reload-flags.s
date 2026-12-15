@@ -1,4 +1,5 @@
 	ldaa #10
+	psha
 	ldab value
 	ldaa #10
 	beq L1
@@ -10,7 +11,7 @@ L1:
 	sev
 	ldab buf
 	bvs L2
-	clra
+	psha
 L2:
 	clrb
 
@@ -31,6 +32,7 @@ L4:
 	adca #0
 
 	ldab buf
+	bitb #1
 	ldaa other
 	ldab buf
 	bmi L5

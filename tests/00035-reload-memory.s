@@ -31,9 +31,11 @@
 	stab buf
 	psha
 	ldab buf
+	pshb
 	clra
 
 	ldab buf
+	bitb #1
 	dec buf
 	ldab buf
 	clra

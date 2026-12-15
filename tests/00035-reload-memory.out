@@ -1,16 +1,13 @@
 	stab	buf+1
 	stx	buf
 	ldab	buf+1
-	clra
 
 	stab	buf+2
 	stx	buf
-	clra
 
 	stx	buf
 	clr	buf+1
 	ldx	buf
-	clra
 
 	stab	1,x
 	sts	0,x
@@ -20,7 +17,6 @@
 	stab	buf
 	staa	0,x
 	ldab	buf
-	clra
 
 	stab	buf
 	inc	other
@@ -30,9 +26,10 @@
 	stab	buf
 	psha
 	ldab	buf
-	clra
+	pshb
 
 	ldab	buf
+	bitb	#1
 	dec	buf
 	ldab	buf
 	clra

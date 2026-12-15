@@ -23,6 +23,7 @@ L3:
 	inx
 	ldab 0,x
 L4:
+	pshb
 	bcs L5
 	ldab buf
 	beq L6

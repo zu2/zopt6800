@@ -1,5 +1,6 @@
 	ldab	a
 	; note
+	pshb
 	ldaa	c
 L1:
 	clrb

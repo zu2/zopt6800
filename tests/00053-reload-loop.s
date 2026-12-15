@@ -1,4 +1,5 @@
 	ldab buf
+	bitb #1
 L1:
 	ldab buf
 	nop

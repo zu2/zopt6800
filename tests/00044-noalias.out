@@ -6,7 +6,6 @@
 
 	stab	_a
 	staa	_ab
-	clra
 
 	stab	_a+1
 	stx	_a

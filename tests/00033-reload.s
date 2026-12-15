@@ -6,6 +6,7 @@
 	ldx ptr
 
 	ldab #10
+	pshb
 	clc
 	ldab #10
 	ldab #11
@@ -13,6 +14,7 @@
 	ldab #11
 
 	ldaa value
+	bita #1
 ; comment
 	ldaa value
 L1:
@@ -23,4 +25,5 @@ L1:
 	ldaa value
 ;@opt on
 	ldaa value
+	bita #1
 	ldaa value ;@keep
