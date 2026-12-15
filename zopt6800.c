@@ -1190,20 +1190,26 @@ static bool is_redundant_load(LoadSearch *load, Line *p)
     if (ins->write & load->reg) {
       return false;
     }
-    if (line->mode != IMMEDIATE && (ins->write & MEM)) {
+    if (line->mode != INHERENT && line->mode != IMMEDIATE && (ins->write & MEM)) {
       if ((ins->write & S) || may_overlap(p, line)) {
         return false;
       }
     }
-    load->flags |= ins->write & NZV;
+    load->flags |= ins->write & instructions[line->op].write & CCR;
   }
   return false;
 }
 
 static bool try_remove_load(Program *prog, Line *line, bool follow_branches)
 {
-  LoadSearch load = {.line = line, .follow_branches = follow_branches, .limit = 16};
+  LoadSearch load = {.line = line, .follow_branches = follow_branches, .limit = 48};
   switch (line->op) {
+  case OP_CLRA:
+    load.reg = A;
+    break;
+  case OP_CLRB:
+    load.reg = B;
+    break;
   case OP_LDAA:
     load.store = OP_STAA;
     load.reg = A;

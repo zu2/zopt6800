@@ -1,0 +1,19 @@
+	ldab	#32
+	stab	0,x
+	stab	1,x
+	stab	2,x
+	stab	3,x
+	stab	4,x
+	stab	5,x
+	stab	6,x
+	stab	7,x
+	stab	8,x
+	stab	9,x
+	stab	10,x
+	stab	11,x
+	stab	12,x
+	stab	13,x
+	stab	14,x
+	stab	15,x
+	stab	16,x
+	rts

@@ -1,0 +1,34 @@
+	ldab #2
+	clra
+	stab 1,x
+	staa 0,x
+	ldab #3
+	clra
+	stab 3,x
+	staa 2,x
+
+	clrb
+	pshb
+	clrb
+	adca #0
+
+	clra
+	sec
+	clra
+	adcb #0
+
+	clrb
+	ldaa value
+	clrb
+	beq L1
+	inca
+L1:
+	rts
+
+	clra
+	tst 0,x
+	beq L2
+	inca
+L2:
+	clra
+	rts
