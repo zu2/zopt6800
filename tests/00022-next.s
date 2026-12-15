@@ -4,10 +4,10 @@ L0:     bra L1
 
 L1:     jne L3 ; branch
 L2: L3: rts
-        beq L4
+Test:   beq L4
         .byte 0
 L4:     jmp L4
-        bra L5
+Next:   bra L5
 ;@opt off
         jmp L5
 L5:     nop

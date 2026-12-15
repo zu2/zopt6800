@@ -17,7 +17,7 @@ L6:     jeq L7
         jmp End
 L7:     jeq L8
         jmp End
-        nop
+        .byte 0
 L8:
 ;@opt off
         jeq L9

@@ -638,17 +638,44 @@ static bool invert_branch(Program *prog, Line *line)
   return true;
 }
 
-static void peephole(Program *prog)
+static bool remove_unreachable(Program *prog, Line *line)
 {
+  Flow flow = instructions[line->ins.op].flow;
+  if (flow != JUMP && flow != RETURN) {
+    return false;
+  }
+
+  Line *p = line->next;
+  if (!p || p->locked || p->unsupported) {
+    return false;
+  }
+  if (p->ins.op == OP_NONE || p->ins.op == OP_LABEL
+      || instructions[p->ins.op].flow == DIRECTIVE) {
+    return false;
+  }
+  if (!strncmp(p->comment, ";@", 2)) {
+    return false;
+  }
+
+  remove_instruction(prog, p);
+  return true;
+}
+
+static bool peephole(Program *prog)
+{
+  bool changed = false;
   Line *line = prog->head;
   while (line) {
     if (!line->locked && !line->unsupported) {
-      if (remove_cpx_zero(prog, line) || invert_branch(prog, line)) {
+      if (remove_cpx_zero(prog, line) || invert_branch(prog, line)
+          || remove_unreachable(prog, line)) {
+        changed = true;
         continue;
       }
     }
     line = line->next;
   }
+  return changed;
 }
 
 static void output(Line *line)
@@ -694,11 +721,12 @@ int main(int argc, char **argv)
   if (show) {
     dump(prog.head);
   } else {
-    remove_branches_to_next(&prog);
-    if (shorten_jumps(&prog)) {
+    do {
       remove_branches_to_next(&prog);
-    }
-    peephole(&prog);
+      if (shorten_jumps(&prog)) {
+        remove_branches_to_next(&prog);
+      }
+    } while (peephole(&prog));
     output(prog.head);
   }
 

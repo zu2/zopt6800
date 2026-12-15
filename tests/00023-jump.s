@@ -1,25 +1,25 @@
         JMP A  ; forward
-        bra A
-        beq A
+Rel:    bra A
+Cond:   beq A
         jsr A
         nop
 A: B:   ; alias
         jmp Middle
-        nop
+        .byte 0
 Middle: jmp End
-        nop
+        .byte 0
 End:    rts
-        jmp B
-        jmp Loop
-        nop
+Back:   jmp B
+Entry:  jmp Loop
+        .byte 0
 Loop:   jmp Loop
 X1:     jmp X2
-        nop
+        .byte 0
 X2:     jmp X1
-        jmp Lock
+ToLock: jmp Lock
 ;@opt off
 Lock:   jmp A
 ;@opt on
         jmp Ind
-        nop
+        .byte 0
 Ind:    jmp A,x
