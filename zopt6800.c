@@ -1301,9 +1301,9 @@ static bool remove_redundant_loads(Program *prog)
 typedef struct {
   bool known;
   uint8_t value;
-} Constant;
+} Immediate8;
 
-static Constant parse_imm8(const char *p)
+static Immediate8 parse_imm8(const char *p)
 {
   char part = *p;
   if (part == '<' || part == '>') {
@@ -1321,27 +1321,27 @@ static Constant parse_imm8(const char *p)
     base = 16;
     p += 2;
   } else if (*p == '0' && p[1]) {
-    return (Constant){0};
+    return (Immediate8){0};
   }
 
   if (!isxdigit((unsigned char)*p)) {
-    return (Constant){0};
+    return (Immediate8){0};
   }
   char *end;
   long value = strtol(p, &end, base);
   if (*end || value > (negative ? 32768 : 65535)) {
-    return (Constant){0};
+    return (Immediate8){0};
   }
   if (negative) {
     value = -value;
   }
   if (part == '>') {
-    return (Constant){true, (uint8_t)((unsigned long)value >> 8)};
+    return (Immediate8){true, (uint8_t)((unsigned long)value >> 8)};
   }
   if (part != '<' && (value < -128 || value > 255)) {
-    return (Constant){0};
+    return (Immediate8){0};
   }
-  return (Constant){true, (uint8_t)value};
+  return (Immediate8){true, (uint8_t)value};
 }
 
 static void normalize(Program *prog)
@@ -1353,7 +1353,7 @@ static void normalize(Program *prog)
     if (line->op != OP_ANDA && line->op != OP_ANDB) {
       continue;
     }
-    Constant imm = parse_imm8(line->operand + 1);
+    Immediate8 imm = parse_imm8(line->operand + 1);
     if (!imm.known || imm.value != 0 || !strncmp(line->comment, ";@", 2)) {
       continue;
     }
@@ -1367,46 +1367,42 @@ static void normalize(Program *prog)
   }
 }
 
-typedef struct {
-  Constant a;
-  Constant b;
-} Constants;
-
-static Opcode shorter_load(Opcode op, int value, Constants regs)
+static Opcode shorter_load(const Line *line, int value)
 {
+  const Registers *regs = &line->before;
   // INC from 127 and DEC from 128 set V. A load clears V.
-  if (op == OP_LDAA) {
-    if (regs.b.known && regs.b.value == value) {
+  if (line->op == OP_LDAA) {
+    if (regs->b.value_known && regs->b.value == value) {
       return OP_TBA;
     }
-    if (!regs.a.known) {
+    if (!regs->a.value_known) {
       return OP_NONE;
     }
-    if (regs.a.value != 127 && (uint8_t)(regs.a.value + 1) == value) {
+    if (regs->a.value != 127 && (uint8_t)(regs->a.value + 1) == value) {
       return OP_INCA;
     }
-    if (regs.a.value != 128 && (uint8_t)(regs.a.value - 1) == value) {
+    if (regs->a.value != 128 && (uint8_t)(regs->a.value - 1) == value) {
       return OP_DECA;
     }
   }
-  if (op == OP_LDAB) {
-    if (regs.a.known && regs.a.value == value) {
+  if (line->op == OP_LDAB) {
+    if (regs->a.value_known && regs->a.value == value) {
       return OP_TAB;
     }
-    if (!regs.b.known) {
+    if (!regs->b.value_known) {
       return OP_NONE;
     }
-    if (regs.b.value != 127 && (uint8_t)(regs.b.value + 1) == value) {
+    if (regs->b.value != 127 && (uint8_t)(regs->b.value + 1) == value) {
       return OP_INCB;
     }
-    if (regs.b.value != 128 && (uint8_t)(regs.b.value - 1) == value) {
+    if (regs->b.value != 128 && (uint8_t)(regs->b.value - 1) == value) {
       return OP_DECB;
     }
   }
   return OP_NONE;
 }
 
-static bool try_imm_to_inh(Line *line, Constants regs)
+static bool try_imm_to_inh(Line *line)
 {
   static const struct {
     Opcode op;
@@ -1431,7 +1427,7 @@ static bool try_imm_to_inh(Line *line, Constants regs)
   if (line->mode != IMMEDIATE || !strncmp(line->comment, ";@", 2)) {
     return false;
   }
-  Constant imm = parse_imm8(line->operand + 1);
+  Immediate8 imm = parse_imm8(line->operand + 1);
   if (!imm.known) {
     return false;
   }
@@ -1448,7 +1444,7 @@ static bool try_imm_to_inh(Line *line, Constants regs)
     break;
   }
   if (op == OP_NONE) {
-    op = shorter_load(line->op, imm.value, regs);
+    op = shorter_load(line, imm.value);
   }
   if (op == OP_NONE) {
     return false;
@@ -1599,52 +1595,6 @@ static bool remove_dead_writes(Program *prog)
   return changed;
 }
 
-static void update_constants(Constants *regs, const Line *line)
-{
-  switch (line->op) {
-  case OP_CLRA:
-    regs->a = (Constant){true, 0};
-    return;
-  case OP_CLRB:
-    regs->b = (Constant){true, 0};
-    return;
-  case OP_TAB:
-    regs->b = regs->a;
-    return;
-  case OP_TBA:
-    regs->a = regs->b;
-    return;
-  case OP_INCA:
-    regs->a.value++;
-    return;
-  case OP_INCB:
-    regs->b.value++;
-    return;
-  case OP_DECA:
-    regs->a.value--;
-    return;
-  case OP_DECB:
-    regs->b.value--;
-    return;
-  default:
-    break;
-  }
-
-  Constant result = {0};
-  if ((line->op == OP_LDAA || line->op == OP_LDAB)
-      && line->mode == IMMEDIATE) {
-    result = parse_imm8(line->operand + 1);
-  }
-
-  const Instruction *ins = &instructions[line->op];
-  if (ins->write & A) {
-    regs->a = result;
-  }
-  if (ins->write & B) {
-    regs->b = result;
-  }
-}
-
 static void add_location(Register *reg, Line *line)
 {
   size_t base;
@@ -1733,7 +1683,7 @@ static void update_registers(Registers *regs, Line *line)
     break;
   case OP_LDAA:
     if (line->mode == IMMEDIATE) {
-      Constant imm = parse_imm8(line->operand + 1);
+      Immediate8 imm = parse_imm8(line->operand + 1);
       regs->a.value_known = imm.known;
       regs->a.value = imm.value;
     } else if (has_location(&before->b, line)) {
@@ -1748,7 +1698,7 @@ static void update_registers(Registers *regs, Line *line)
     break;
   case OP_LDAB:
     if (line->mode == IMMEDIATE) {
-      Constant imm = parse_imm8(line->operand + 1);
+      Immediate8 imm = parse_imm8(line->operand + 1);
       regs->b.value_known = imm.known;
       regs->b.value = imm.value;
     } else if (has_location(&before->a, line)) {
@@ -1830,7 +1780,7 @@ static void shorten_instructions(Program *prog)
   if (!flag_liveness_limit) {
     return;
   }
-  Constants regs = {0};
+  Registers regs = {0};
   Line *next;
   for (Line *line = prog->head; line; line = next) {
     next = line->next;
@@ -1838,14 +1788,15 @@ static void shorten_instructions(Program *prog)
     if (line->locked || line->unsupported || line->op == OP_LABEL || line->op == OP_NONE
         || !strncmp(line->comment, ";@", 2)
         || (flow != NORMAL && flow != BXX && flow != JXX)) {
-      regs = (Constants){0};
+      regs = (Registers){0};
       continue;
     }
-    if (try_imm_to_inh(line, regs) && (line->op == OP_CLRA || line->op == OP_CLRB)
+    line->before = regs;
+    if (try_imm_to_inh(line) && (line->op == OP_CLRA || line->op == OP_CLRB)
         && try_remove_load(prog, line, false)) {
       continue;
     }
-    update_constants(&regs, line);
+    update_registers(&regs, line);
   }
 }
 

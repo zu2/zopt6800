@@ -48,3 +48,17 @@ L2:
 	;@opt on
 	ldab	#2
 	rts
+
+	ldaa	#10
+	staa	a
+	ldab	a
+	stab	c
+	incb
+	rts
+
+	ldab	#20
+	stab	b
+	ldaa	b
+	staa	d
+	deca
+	rts
