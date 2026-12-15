@@ -182,6 +182,9 @@ typedef struct {
   int write;
   Flow flow;
   Opcode inverse;
+  int clear;  // CCR bits always cleared
+  int set;    // CCR bits always set
+  int nz;     // Registers matching N or Z when written
 } Instruction;
 
 extern const Instruction instructions[OP_COUNT];

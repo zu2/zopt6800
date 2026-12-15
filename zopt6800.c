@@ -36,6 +36,7 @@ typedef struct {
   int n_regs;  // Registers whose sign bit matches N
   int z_regs;  // Registers whose zero test matches Z
   int clear_flags;  // Flags known to be clear
+  int set_flags;    // Flags known to be set
 } Registers;
 
 struct Block {
@@ -1458,15 +1459,17 @@ static void invalidate_locations(Register *reg, const Line *line)
 static void update_registers(Registers *regs, Line *line)
 {
   const Registers *before = &line->before;
-  int writes = instructions[line->op].write;
+  const Instruction *ins = &instructions[line->op];
+  int writes = ins->write;
   regs->n_regs &= ~writes;
   regs->z_regs &= ~writes;
-  regs->clear_flags &= ~writes;
+  regs->clear_flags = (regs->clear_flags & ~writes) | ins->clear;
+  regs->set_flags = (regs->set_flags & ~writes) | ins->set;
   if (writes & N) {
-    regs->n_regs = 0;
+    regs->n_regs = ins->nz;
   }
   if (writes & Z) {
-    regs->z_regs = 0;
+    regs->z_regs = ins->nz;
   }
   if (writes & A) {
     regs->a = (Register){0};
@@ -1491,14 +1494,10 @@ static void update_registers(Registers *regs, Line *line)
 
   switch (line->op) {
   case OP_TAB:
-    regs->n_regs = regs->z_regs = A | B;
-    regs->clear_flags |= V;
     regs->b = before->a;
     regs->ab_equal = true;
     break;
   case OP_TBA:
-    regs->n_regs = regs->z_regs = A | B;
-    regs->clear_flags |= V;
     regs->a = before->b;
     regs->ab_equal = true;
     break;
@@ -1507,30 +1506,22 @@ static void update_registers(Registers *regs, Line *line)
     regs->x_is_sp_plus_1 = true;
     break;
   case OP_CLRA:
-    regs->n_regs = regs->z_regs = A;
-    regs->clear_flags |= V | C;
     regs->a = (Register){.value_known = true, .value = 0};
     break;
   case OP_CLRB:
-    regs->n_regs = regs->z_regs = B;
-    regs->clear_flags |= V | C;
     regs->b = (Register){.value_known = true, .value = 0};
     break;
   case OP_INCA:
   case OP_DECA:
-    regs->n_regs = regs->z_regs = A;
     regs->a.value_known = before->a.value_known;
     regs->a.value = (uint8_t)(before->a.value + (line->op == OP_INCA ? 1 : -1));
     break;
   case OP_INCB:
   case OP_DECB:
-    regs->n_regs = regs->z_regs = B;
     regs->b.value_known = before->b.value_known;
     regs->b.value = (uint8_t)(before->b.value + (line->op == OP_INCB ? 1 : -1));
     break;
   case OP_LDAA:
-    regs->n_regs = regs->z_regs = A;
-    regs->clear_flags |= V;
     if (line->mode == IMMEDIATE) {
       regs->a.imm = line->operand;
       Immediate8 imm = parse_imm8(line->operand + 1);
@@ -1547,8 +1538,6 @@ static void update_registers(Registers *regs, Line *line)
     }
     break;
   case OP_LDAB:
-    regs->n_regs = regs->z_regs = B;
-    regs->clear_flags |= V;
     if (line->mode == IMMEDIATE) {
       regs->b.imm = line->operand;
       Immediate8 imm = parse_imm8(line->operand + 1);
@@ -1565,18 +1554,12 @@ static void update_registers(Registers *regs, Line *line)
     }
     break;
   case OP_STAA:
-    regs->n_regs = regs->z_regs = A;
-    regs->clear_flags |= V;
     add_location(&regs->a, line);
     break;
   case OP_STAB:
-    regs->n_regs = regs->z_regs = B;
-    regs->clear_flags |= V;
     add_location(&regs->b, line);
     break;
   case OP_LDX:
-    regs->n_regs = regs->z_regs = X;
-    regs->clear_flags |= V;
     if (line->mode == IMMEDIATE) {
       regs->x.imm = line->operand;
     } else if (line->mode != INDEXED) {
@@ -1584,27 +1567,7 @@ static void update_registers(Registers *regs, Line *line)
     }
     break;
   case OP_STX:
-    regs->n_regs = regs->z_regs = X;
-    regs->clear_flags |= V;
     add_location(&regs->x, line);
-    break;
-  case OP_INX:
-  case OP_DEX:
-    regs->z_regs = X;
-    break;
-  case OP_TSTA:
-    regs->n_regs = regs->z_regs = A;
-    regs->clear_flags |= V | C;
-    break;
-  case OP_TSTB:
-    regs->n_regs = regs->z_regs = B;
-    regs->clear_flags |= V | C;
-    break;
-  case OP_CLC:
-    regs->clear_flags |= C;
-    break;
-  case OP_CLV:
-    regs->clear_flags |= V;
     break;
   default:
     break;
@@ -1706,10 +1669,11 @@ static bool merge_registers(Block *block, const Registers *src)
   changed |= merge_register(&regs->b, &src->b);
   changed |= merge_register(&regs->x, &src->x);
   if ((regs->n_regs & ~src->n_regs) || (regs->z_regs & ~src->z_regs)
-      || (regs->clear_flags & ~src->clear_flags)) {
+      || (regs->clear_flags & ~src->clear_flags) || (regs->set_flags & ~src->set_flags)) {
     regs->n_regs &= src->n_regs;
     regs->z_regs &= src->z_regs;
     regs->clear_flags &= src->clear_flags;
+    regs->set_flags &= src->set_flags;
     changed = true;
   }
   if (regs->ab_equal && !src->ab_equal) {
@@ -1809,12 +1773,13 @@ static bool is_reload(const Line *line)
   return reg->value_known && imm.known && reg->value == imm.value;
 }
 
-// Loads clear V. CLRA and CLRB also clear C.
+// A known flag value must match the value written by this instruction.
 static int unchanged_flags(const Line *line)
 {
   const Registers *regs = &line->before;
-  int reg = instructions[line->op].write & (A | B | X);
-  int flags = regs->clear_flags;
+  const Instruction *ins = &instructions[line->op];
+  int reg = ins->nz;
+  int flags = (regs->clear_flags & ins->clear) | (regs->set_flags & ins->set);
   if (regs->n_regs & reg) {
     flags |= N;
   }
