@@ -24,11 +24,11 @@
 21|||B=7|X=[ptr]
 21|nop||B=7|X=[ptr]
 22|ldab|buf|B=7|X=[ptr]
-23||
-23|nop|
-24|incb|
-25|bne|L5
-26|rts|
+23|||X=[ptr]
+23|nop||X=[ptr]
+24|incb||X=[ptr]
+25|bne|L5|X=[ptr]
+26|rts||X=[ptr]
 27|.export|L6
 28|clra|
 29|bne|L6|A=0

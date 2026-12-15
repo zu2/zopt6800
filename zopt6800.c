@@ -48,7 +48,6 @@ struct Block {
   Block *fallthrough;
   Registers in;
   bool reached;
-  int incoming_branches;
 };
 
 struct Line {
@@ -1751,9 +1750,11 @@ static void update_registers(Registers *regs, Line *line)
   }
 }
 
-static void merge_register(Register *reg, const Register *src)
+static bool merge_register(Register *reg, const Register *src)
 {
-  if (!src->value_known || reg->value != src->value) {
+  bool changed = false;
+  if (reg->value_known && (!src->value_known || reg->value != src->value)) {
+    changed = true;
     reg->value_known = false;
   }
   int n = 0;
@@ -1762,7 +1763,9 @@ static void merge_register(Register *reg, const Register *src)
       reg->locations[n++] = reg->locations[i];
     }
   }
+  changed |= n != reg->nlocations;
   reg->nlocations = n;
+  return changed;
 }
 
 static bool is_register_barrier(const Line *line)
@@ -1801,68 +1804,92 @@ static Block *build_blocks(Line *head)
   }
 
   for (Block *block = first; block; block = block->next) {
+    // Start independent code sequences with no known register values.
+    Line *label = block->first;
+    if (block == first || (label->op == OP_LABEL && (indirect || !label->branch_count
+        || label->exported || label->has_other_refs || !is_resolvable_label(label)))) {
+      block->reached = true;
+    }
+
     Line *last = block->last;
     Flow flow = instructions[last->op].flow;
-    if (!indirect && last->target && !is_register_barrier(last)) {
+    if (last->target) {
       block->target = last->target->block;
+      if (is_register_barrier(last)) {
+        block->target->reached = true;
+      }
     }
     if (flow != JUMP && flow != RETURN) {
       block->fallthrough = block->next;
+    } else if (block->next && block->next->first->op != OP_LABEL) {
+      block->next->reached = true;
     }
   }
   return first;
 }
 
-static void merge_registers(Block *block, const Registers *src)
+static bool merge_registers(Block *block, const Registers *src)
 {
   Registers *regs = &block->in;
   if (!block->reached) {
     *regs = *src;
     block->reached = true;
-    return;
+    return true;
   }
-  merge_register(&regs->a, &src->a);
-  merge_register(&regs->b, &src->b);
-  merge_register(&regs->x, &src->x);
-  regs->ab_equal &= src->ab_equal;
-  regs->x_is_sp_plus_1 &= src->x_is_sp_plus_1;
+  bool changed = merge_register(&regs->a, &src->a);
+  changed |= merge_register(&regs->b, &src->b);
+  changed |= merge_register(&regs->x, &src->x);
+  if (regs->ab_equal && !src->ab_equal) {
+    regs->ab_equal = false;
+    changed = true;
+  }
+  if (regs->x_is_sp_plus_1 && !src->x_is_sp_plus_1) {
+    regs->x_is_sp_plus_1 = false;
+    changed = true;
+  }
+  return changed;
+}
+
+static bool analyze_block(Block *block)
+{
+  Registers regs = block->in;
+  for (Line *line = block->first; line != block->last->next; line = line->next) {
+    if (is_register_barrier(line)) {
+      regs = (Registers){0};
+      line->before = regs;
+      continue;
+    }
+    line->before = regs;
+    Flow flow = instructions[line->op].flow;
+    if (flow == CALL || flow == INTERRUPT) {
+      regs = (Registers){0};
+    } else if (line->op != OP_LABEL) {
+      update_registers(&regs, line);
+    }
+  }
+
+  bool changed = false;
+  if (block->target) {
+    changed |= merge_registers(block->target, &regs);
+  }
+  if (block->fallthrough) {
+    changed |= merge_registers(block->fallthrough, &regs);
+  }
+  return changed;
 }
 
 static void analyze_registers(Line *head)
 {
   Block *first = build_blocks(head);
-  for (Block *block = first; block; block = block->next) {
-    Line *label = block->first;
-    Registers regs = block->in;
-    // A missing branch may be a backward branch.
-    if (label->op == OP_LABEL && (!label->prev || !label->branch_count
-        || block->incoming_branches != label->branch_count || label->exported
-        || label->has_other_refs || !is_resolvable_label(label))) {
-      regs = (Registers){0};
-    }
-
-    for (Line *line = block->first; line != block->last->next; line = line->next) {
-      if (is_register_barrier(line)) {
-        regs = (Registers){0};
-        line->before = regs;
-        continue;
-      }
-      line->before = regs;
-      Flow flow = instructions[line->op].flow;
-      if (flow == CALL || flow == INTERRUPT) {
-        regs = (Registers){0};
-      } else if (line->op != OP_LABEL) {
-        update_registers(&regs, line);
+  bool changed;
+  do {
+    changed = false;
+    for (Block *block = first; block; block = block->next) {
+      if (block->reached) {
+        changed |= analyze_block(block);
       }
     }
-    if (block->target) {
-      block->target->incoming_branches++;
-      merge_registers(block->target, &regs);
-    }
-    if (block->fallthrough) {
-      merge_registers(block->fallthrough, &regs);
-    }
-  }
+  } while (changed);
 }
 
 static void dump_register_state(const Line *line)
