@@ -1,0 +1,5 @@
+1|ldab|buf
+2|beq|L1|B=[buf]
+3||
+3|nop|
+4|jmp|0,x

@@ -1269,10 +1269,9 @@ static bool try_remove_load(Program *prog, Line *line, bool follow_branches)
   return true;
 }
 
-// Branch sources are valid only during this pass, which removes loads only.
-static bool remove_redundant_loads(Program *prog)
+static bool build_branch_sources(Line *head)
 {
-  for (Line *p = prog->head; p; p = p->next) {
+  for (Line *p = head; p; p = p->next) {
     if (p->op == OP_JMP && p->mode == INDEXED) {
       return false;
     }
@@ -1280,11 +1279,20 @@ static bool remove_redundant_loads(Program *prog)
       p->first_branch = NULL;
     }
   }
-  for (Line *p = prog->head; p; p = p->next) {
+  for (Line *p = head; p; p = p->next) {
     if (p->target) {
       p->next_branch = p->target->first_branch;
       p->target->first_branch = p;
     }
+  }
+
+  return true;
+}
+
+static bool remove_redundant_loads(Program *prog)
+{
+  if (!build_branch_sources(prog->head)) {
+    return false;
   }
 
   bool changed = false;
@@ -1730,18 +1738,75 @@ static void update_registers(Registers *regs, Line *line)
   }
 }
 
-static void analyze_registers(Line *line)
+static void merge_register(Register *reg, const Register *src)
 {
+  if (!src->value_known || reg->value != src->value) {
+    reg->value_known = false;
+  }
+  for (const Location *p = reg->locations; p; p = p->next) {
+    if (!has_location(src, p->line)) {
+      reg->locations = NULL;
+      break;
+    }
+  }
+}
+
+static void merge_at_label(Registers *regs, Line *label)
+{
+  if (!label->prev || !label->first_branch || label->exported
+      || label->has_other_refs || !is_resolvable_label(label)) {
+    *regs = (Registers){0};
+    return;
+  }
+
+  Flow flow = instructions[label->prev->op].flow;
+  bool have_input = flow != JUMP && flow != RETURN;
+  for (Line *src = label->first_branch; src; src = src->next_branch) {
+    if (!src->visited) {
+      *regs = (Registers){0};
+      return;
+    }
+    const Registers *in = &src->before;
+    if (!have_input) {
+      *regs = *in;
+      have_input = true;
+      continue;
+    }
+    merge_register(&regs->a, &in->a);
+    merge_register(&regs->b, &in->b);
+    merge_register(&regs->x, &in->x);
+    regs->ab_equal &= in->ab_equal;
+    regs->x_is_sp_plus_1 &= in->x_is_sp_plus_1;
+  }
+}
+
+static void analyze_registers(Line *head)
+{
+  bool follow_branches = build_branch_sources(head);
+  for (Line *p = head; p; p = p->next) {
+    p->visited = false;
+  }
+
   Registers regs = {0};
-  for (; line; line = line->next) {
+  for (Line *line = head; line; line = line->next) {
     Flow flow = instructions[line->op].flow;
-    if (line->locked || line->unsupported || line->op == OP_LABEL || line->op == OP_NONE
+    if (line->locked || line->unsupported || line->op == OP_NONE
         || flow == DIRECTIVE || !strncmp(line->comment, ";@", 2)) {
       regs = (Registers){0};
       line->before = regs;
       continue;
     }
+    if (line->op == OP_LABEL) {
+      if (follow_branches) {
+        merge_at_label(&regs, line);
+      } else {
+        regs = (Registers){0};
+      }
+      line->before = regs;
+      continue;
+    }
     line->before = regs;
+    line->visited = true;
     if (flow == NORMAL || flow == BXX || flow == JXX) {
       update_registers(&regs, line);
     } else {
