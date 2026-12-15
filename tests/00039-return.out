@@ -1,0 +1,12 @@
+	ldab	buf
+	tstb
+	jsr	other
+	ldab	buf
+	bsr	func
+	stab	buf
+	inx
+	rts
+func:
+	ldab	buf
+	tstb
+	rts

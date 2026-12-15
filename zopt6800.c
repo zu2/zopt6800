@@ -325,6 +325,77 @@ static void add_rule_line(Rule *rule, Program *part, char *p, int lineno, bool *
   append_line(part, line);
 }
 
+typedef struct CallFlags CallFlags;
+
+struct CallFlags {
+  CallFlags *next;
+  const char *name;
+  int flags;
+};
+
+static CallFlags *calls;
+static int default_flags = -1;
+static int return_flags = -1;
+
+static char *skip_symbol(char *p);
+
+static bool read_flag_directive(char *p)
+{
+  char *directive = strtok(p, " \t");
+  char *name = NULL;
+  int *dest = &return_flags;
+  if (!strcmp(directive, ";@call")) {
+    name = strtok(NULL, " \t");
+    if (!name || *skip_symbol(name)) {
+      return false;
+    }
+    dest = &default_flags;
+  } else if (strcmp(directive, ";@return")) {
+    return false;
+  }
+
+  char *mask = strtok(NULL, " \t");
+  if (!mask || strtok(NULL, " \t")) {
+    return false;
+  }
+  int flags = 0;
+  if (strcmp(mask, "-")) {
+    for (; *mask; mask++) {
+      int bit;
+      switch (*mask) {
+      case 'N': bit = N; break;
+      case 'Z': bit = Z; break;
+      case 'V': bit = V; break;
+      case 'C': bit = C; break;
+      default: return false;
+      }
+      if (flags & bit) {
+        return false;
+      }
+      flags |= bit;
+    }
+  }
+
+  if (name && strcmp(name, "default")) {
+    for (CallFlags *c = calls; c; c = c->next) {
+      if (!strcmp(c->name, name)) {
+        return false;
+      }
+    }
+    CallFlags *c = calloc(1, sizeof(CallFlags));
+    c->name = name;
+    c->flags = flags;
+    c->next = calls;
+    calls = c;
+  } else {
+    if (*dest != -1) {
+      return false;
+    }
+    *dest = flags;
+  }
+  return true;
+}
+
 static Rule *read_rules(const char *path)
 {
   FILE *fp = fopen(path, "r");
@@ -342,6 +413,14 @@ static Rule *read_rules(const char *path)
   char *p;
   while ((p = read_rule_line(&input, &lineno))) {
     if (!*p) {
+      continue;
+    }
+
+    if (!strncmp(p, ";@", 2)) {
+      if (!read_flag_directive(p)) {
+        fprintf(stderr, "%s:%d: invalid flag directive\n", path, lineno);
+        exit(1);
+      }
       continue;
     }
 
@@ -914,6 +993,18 @@ static bool flags_dead(Line *line, int flags, int *remaining)
     }
 
     switch (instructions[line->op].flow) {
+    case CALL:
+      if (line->mode == INDEXED || !*line->operand || *skip_symbol(line->operand)) {
+        return false;
+      }
+      for (CallFlags *c = calls; c; c = c->next) {
+        if (!strcmp(c->name, line->operand)) {
+          return !(c->flags & flags);
+        }
+      }
+      return !(default_flags & flags);
+    case RETURN:
+      return line->op == OP_RTS && !(return_flags & flags);
     case NORMAL:
       flags &= ~instructions[line->op].write;
       if (!flags) {

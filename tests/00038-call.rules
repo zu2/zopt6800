@@ -1,0 +1,4 @@
+;@call default -
+;@return -
+;@call __lt8u C
+;@call __eq8 Z

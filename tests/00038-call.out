@@ -1,0 +1,27 @@
+	sec
+	ldab	#1
+	tstb
+	jsr	__lt8u
+	ldab	buf
+	jsr	__eq8
+	ldaa	buf
+	jsr	func
+	ldab	buf
+	tstb
+	jsr	0,x
+	ldab	buf
+	tstb
+	jsr	func+1
+	stab	buf
+	inx
+	ldab	buf
+	jsr	__eq8
+	stab	buf
+	inx
+	jsr	func
+	ldab	buf
+	rts
+L1:
+	ldaa	buf
+	tsta
+	rti

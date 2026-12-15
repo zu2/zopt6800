@@ -1,3 +1,26 @@
+;@call default -
+;@return -
+;@call __eq8 Z
+;@call __ne8 Z
+;@call __lt8s NV
+;@call __ge8s NV
+;@call __gt8s NZV
+;@call __le8s NZV
+;@call __lt8u C
+;@call __ge8u C
+;@call __gt8u CZ
+;@call __le8u CZ
+;@call __eq16 Z
+;@call __ne16 Z
+;@call __lt16s NV
+;@call __ge16s NV
+;@call __gt16s NZV
+;@call __le16s NZV
+;@call __lt16u C
+;@call __ge16u C
+;@call __gt16u CZ
+;@call __le16u CZ
+
 # sign extend by excess 128
 
 	clra
