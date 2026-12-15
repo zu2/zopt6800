@@ -3,6 +3,7 @@
 #include <ctype.h>
 #include <getopt.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1338,34 +1339,44 @@ static void normalize(Program *prog)
   }
 }
 
-// -1 means unknown.
 typedef struct {
-  int a;
-  int b;
+  bool known;
+  uint8_t value;
+} Constant;
+
+typedef struct {
+  Constant a;
+  Constant b;
 } Constants;
 
 static Opcode shorter_load(Opcode op, int value, Constants regs)
 {
   // INC from 127 and DEC from 128 set V. A load clears V.
   if (op == OP_LDAA) {
-    if (regs.b == value) {
+    if (regs.b.known && regs.b.value == value) {
       return OP_TBA;
     }
-    if (regs.a >= 0 && regs.a != 127 && ((regs.a + 1) & 255) == value) {
+    if (!regs.a.known) {
+      return OP_NONE;
+    }
+    if (regs.a.value != 127 && (uint8_t)(regs.a.value + 1) == value) {
       return OP_INCA;
     }
-    if (regs.a >= 0 && regs.a != 128 && ((regs.a - 1) & 255) == value) {
+    if (regs.a.value != 128 && (uint8_t)(regs.a.value - 1) == value) {
       return OP_DECA;
     }
   }
   if (op == OP_LDAB) {
-    if (regs.a == value) {
+    if (regs.a.known && regs.a.value == value) {
       return OP_TAB;
     }
-    if (regs.b >= 0 && regs.b != 127 && ((regs.b + 1) & 255) == value) {
+    if (!regs.b.known) {
+      return OP_NONE;
+    }
+    if (regs.b.value != 127 && (uint8_t)(regs.b.value + 1) == value) {
       return OP_INCB;
     }
-    if (regs.b >= 0 && regs.b != 128 && ((regs.b - 1) & 255) == value) {
+    if (regs.b.value != 128 && (uint8_t)(regs.b.value - 1) == value) {
       return OP_DECB;
     }
   }
@@ -1565,37 +1576,53 @@ static bool remove_dead_writes(Program *prog)
   return changed;
 }
 
-static int constant_result(const Line *line, int value, int other)
+static void update_constants(Constants *regs, const Line *line)
 {
   switch (line->op) {
-  case OP_LDAA:
-  case OP_LDAB:
-    if (line->mode == IMMEDIATE) {
-      return parse_imm8(line->operand + 1);
-    }
-    break;
   case OP_CLRA:
+    regs->a = (Constant){true, 0};
+    return;
   case OP_CLRB:
-    return 0;
+    regs->b = (Constant){true, 0};
+    return;
   case OP_TAB:
+    regs->b = regs->a;
+    return;
   case OP_TBA:
-    return other;
+    regs->a = regs->b;
+    return;
   case OP_INCA:
+    regs->a.value++;
+    return;
   case OP_INCB:
-    if (value >= 0) {
-      return (value + 1) & 255;
-    }
-    break;
+    regs->b.value++;
+    return;
   case OP_DECA:
+    regs->a.value--;
+    return;
   case OP_DECB:
-    if (value >= 0) {
-      return (value - 1) & 255;
-    }
-    break;
+    regs->b.value--;
+    return;
   default:
     break;
   }
-  return -1;
+
+  Constant result = {0};
+  if ((line->op == OP_LDAA || line->op == OP_LDAB)
+      && line->mode == IMMEDIATE) {
+    int value = parse_imm8(line->operand + 1);
+    if (value >= 0) {
+      result = (Constant){true, value};
+    }
+  }
+
+  const Instruction *ins = &instructions[line->op];
+  if (ins->write & A) {
+    regs->a = result;
+  }
+  if (ins->write & B) {
+    regs->b = result;
+  }
 }
 
 static void shorten_instructions(Program *prog)
@@ -1603,7 +1630,7 @@ static void shorten_instructions(Program *prog)
   if (!flag_liveness_limit) {
     return;
   }
-  Constants regs = {-1, -1};
+  Constants regs = {0};
   Line *next;
   for (Line *line = prog->head; line; line = next) {
     next = line->next;
@@ -1611,20 +1638,14 @@ static void shorten_instructions(Program *prog)
     if (line->locked || line->unsupported || line->op == OP_LABEL || line->op == OP_NONE
         || !strncmp(line->comment, ";@", 2)
         || (flow != NORMAL && flow != BXX && flow != JXX)) {
-      regs = (Constants){-1, -1};
+      regs = (Constants){0};
       continue;
     }
     if (try_imm_to_inh(line, regs) && (line->op == OP_CLRA || line->op == OP_CLRB)
         && try_remove_load(prog, line, false)) {
       continue;
     }
-    int write = instructions[line->op].write;
-    if (write & A) {
-      regs.a = constant_result(line, regs.a, regs.b);
-    }
-    if (write & B) {
-      regs.b = constant_result(line, regs.b, regs.a);
-    }
+    update_constants(&regs, line);
   }
 }
 
