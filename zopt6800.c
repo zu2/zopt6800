@@ -25,8 +25,7 @@ struct Line {
   Line *destination;
   bool visited;
   Decoded ins;
-  char *text;
-  const char *eol;
+  const char *text;  // Original input line
   char *label;
   char *opcode;
   char *operand;
@@ -133,7 +132,6 @@ static Line *new_line(char *text, int lineno)
 
   line->lineno = lineno;
   line->text = text;
-  line->eol = "";
   line->label = "";
   line->opcode = "";
   line->operand = "";
@@ -149,8 +147,7 @@ static Line *parse_line(char *text, int lineno)
 
   while (*p && *p != ';') {
     if (line->ins.op == OP_LABEL) {
-      line->text = strndup(line->text, p - line->text);
-      line->next = new_line(p, lineno);
+      line->next = new_line(text, lineno);
       line->next->prev = line;
       line = line->next;
     }
@@ -210,18 +207,12 @@ static Program read_lines(char *p)
 
   while (*p) {
     char *text = p;
-    const char *eol = "";
 
     p += strcspn(p, "\r\n");
-    if (*p == '\r' && p[1] == '\n') {
-      eol = "\r\n";
+    if (*p == '\r') {
       *p++ = '\0';
-      *p++ = '\0';
-    } else if (*p == '\r') {
-      eol = "\r";
-      *p++ = '\0';
-    } else if (*p == '\n') {
-      eol = "\n";
+    }
+    if (*p == '\n') {
       *p++ = '\0';
     }
 
@@ -236,7 +227,6 @@ static Program read_lines(char *p)
     while (tail->next) {
       tail = tail->next;
     }
-    tail->eol = eol;
   }
   return (Program){head, tail};
 }
@@ -247,7 +237,10 @@ static void mark_locked_lines(Line *line)
 
   for (; line; line = line->next) {
     line->locked = off_line != 0;
-    char *p = skip_space(line->text);
+    if (line->ins.op != OP_NONE) {
+      continue;
+    }
+    char *p = line->comment;
     if (strncmp(p, ";@opt", 5) || (p[5] && p[5] != ' ' && p[5] != '\t')) {
       continue;
     }
@@ -494,20 +487,12 @@ static void remove_instruction(Program *prog, Line *line)
 
   set_target(line, NULL);
   if (*line->comment) {
-    line->text = line->comment;
     line->opcode = "";
     line->operand = "";
     line->ins = (Decoded){0};
     return;
   }
 
-  Line *prev = line->prev;
-  if (prev && prev->lineno == line->lineno) {
-    assert(prev->ins.op == OP_LABEL);
-    char *colon = strchr(prev->text, ':');
-    colon[1] = '\0';
-    prev->eol = line->eol;
-  }
   unlink_line(prog, line);
 }
 
@@ -572,21 +557,6 @@ static Line *follow_jumps(Line *label)
 
 static void redirect_jump(Line *line, Line *target)
 {
-  char *op = skip_space(line->text);
-  char *arg = skip_space(op + strlen(line->opcode));
-  char *suffix = arg + strlen(line->operand);
-  size_t prefix = arg - line->text;
-  size_t len = strlen(target->label);
-  char *text = malloc(prefix + len + strlen(suffix) + 1);
-  if (!text) {
-    perror("malloc");
-    exit(1);
-  }
-  memcpy(text, line->text, prefix);
-  strcpy(text + prefix, target->label);
-  strcpy(text + prefix + len, suffix);
-  line->comment = text + prefix + len + (line->comment - suffix);
-  line->text = text;
   line->operand = target->label;
   set_target(line, target);
 }
@@ -623,7 +593,26 @@ static bool shorten_jumps(Program *prog)
 static void output(Line *line)
 {
   for (; line; line = line->next) {
-    printf("%s%s", line->text, line->eol);
+    switch (line->ins.op) {
+    case OP_NONE:
+      break;
+    case OP_LABEL:
+      printf("%s:", line->label);
+      break;
+    case OP_EQU:
+      printf("%s\t%s", line->label, line->opcode);
+      break;
+    default:
+      printf("\t%s", line->opcode);
+      break;
+    }
+    if (*line->operand) {
+      printf("\t%s", line->operand);
+    }
+    if (*line->comment) {
+      printf("\t%s", line->comment);
+    }
+    printf("\n");
   }
 }
 
