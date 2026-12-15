@@ -29,7 +29,8 @@ struct Line {
   Line *jump_target;
   Line *destination;
   bool visited;
-  Decoded ins;
+  Opcode op;
+  AddrMode mode;
   const char *text;  // Original input line
   char *label;
   const char *opcode;
@@ -101,7 +102,7 @@ static void parse_operand(Line *line, char *p)
   char *start = p;
   char *end;
 
-  if (line->ins.op == OP_ASCII) {
+  if (line->op == OP_ASCII) {
     end = skip_string(p, line->lineno);
     p = skip_space(end);
   } else {
@@ -151,7 +152,7 @@ static Line *parse_line(char *text, int lineno)
   char *p = skip_space(text);
 
   while (*p && *p != ';') {
-    if (line->ins.op == OP_LABEL) {
+    if (line->op == OP_LABEL) {
       line->next = new_line(text, lineno);
       line->next->prev = line;
       line = line->next;
@@ -163,7 +164,7 @@ static Line *parse_line(char *text, int lineno)
     p = skip_space(p);
 
     if (*p == ':' && *word) {
-      line->ins.op = OP_LABEL;
+      line->op = OP_LABEL;
       line->label = word;
       p = skip_space(p + 1);
       continue;
@@ -190,13 +191,18 @@ static Line *parse_line(char *text, int lineno)
     }
 
     line->opcode = word;
-    line->ins.op = op;
+    line->op = op;
     parse_operand(line, p);
     if (line->unsupported || instructions[op].flow == DIRECTIVE) {
       return first;
     }
 
-    line->ins = decode(op, line->operand, lineno);
+    line->mode = address_mode(op, line->operand);
+    if (line->mode == INVALID_MODE) {
+      fprintf(stderr, "line %d: invalid addressing mode: %s %s\n",
+              lineno, instructions[op].name, line->operand);
+      exit(1);
+    }
     return first;
   }
 
@@ -242,7 +248,7 @@ static void mark_locked_lines(Line *line)
 
   for (; line; line = line->next) {
     line->locked = off_line != 0;
-    if (line->ins.op != OP_NONE) {
+    if (line->op != OP_NONE) {
       continue;
     }
     char *p = line->comment;
@@ -304,7 +310,7 @@ static int compare_name(const void *name, const void *entry)
 
 static bool is_resolvable_label(Line *line)
 {
-  return line->ins.op == OP_LABEL && !*skip_symbol(line->label);
+  return line->op == OP_LABEL && !*skip_symbol(line->label);
 }
 
 static void set_target(Line *line, Line *target)
@@ -320,9 +326,9 @@ static void set_target(Line *line, Line *target)
 
 static void resolve_reference(Line *line, Line *label)
 {
-  Flow flow = instructions[line->ins.op].flow;
+  Flow flow = instructions[line->op].flow;
 
-  if (line->ins.op == OP_EXPORT) {
+  if (line->op == OP_EXPORT) {
     label->exported = true;
   } else if (flow == BXX || flow == JXX || flow == JUMP) {
     set_target(line, label);
@@ -346,7 +352,7 @@ static void mark_references(Line *line, Line **labels, size_t count)
       }
       continue;
     }
-    if (*p == ',' && line->ins.mode == INDEXED && !strcasecmp(p, ",x")) {
+    if (*p == ',' && line->mode == INDEXED && !strcasecmp(p, ",x")) {
       break;
     }
 
@@ -405,7 +411,7 @@ static void resolve_labels(Line *head)
   }
 
   for (Line *line = head; line; line = line->next) {
-    if (line->ins.op != OP_ASCII) {
+    if (line->op != OP_ASCII) {
       mark_references(line, labels, count);
     }
   }
@@ -424,6 +430,11 @@ static void dump_registers(int mask)
   }
 }
 
+static int registers_read(const Line *line)
+{
+  return instructions[line->op].read | (line->mode == INDEXED ? X : 0);
+}
+
 static void dump(Line *line)
 {
   static const char *modes[] = {"inh", "imm", "dir", "idx", "ext", "rel"};
@@ -433,19 +444,19 @@ static void dump(Line *line)
     printf("%d|%s|%s|%s|%s", line->lineno, line->label,
            line->opcode, line->operand, line->comment);
 
-    Decoded *d = &line->ins;
-    if (instructions[d->op].flow == DIRECTIVE) {
-      printf("|%s", instructions[d->op].name);
-    } else if (d->op != OP_NONE && d->op != OP_LABEL && !line->unsupported) {
-      const Instruction *ins = &instructions[d->op];
-      printf("|%s|%s|%d|%d", ins->name, modes[d->mode], d->size, d->cycles);
+    const Instruction *ins = &instructions[line->op];
+    if (ins->flow == DIRECTIVE) {
+      printf("|%s", ins->name);
+    } else if (line->op != OP_NONE && line->op != OP_LABEL && !line->unsupported) {
+      AddrMode mode = line->mode;
+      printf("|%s|%s|%d|%d", ins->name, modes[mode], ins->size[mode], ins->cycles[mode]);
       if (ins->flow == JXX) {
-        printf("/%d", d->taken_cycles);
+        printf("/%d", ins->cycles[mode] + instructions[OP_JMP].cycles[EXTENDED]);
       }
       putchar('|');
-      dump_registers(d->read);
+      dump_registers(registers_read(line));
       putchar('|');
-      dump_registers(d->write);
+      dump_registers(ins->write);
       printf("|%s", flows[ins->flow]);
       if (ins->inverse) {
         printf("|%s", instructions[ins->inverse].name);
@@ -487,14 +498,15 @@ static void unlink_line(Program *prog, Line *line)
 static void remove_instruction(Program *prog, Line *line)
 {
   assert(!line->locked && !line->unsupported);
-  assert(line->ins.op != OP_NONE && line->ins.op != OP_LABEL);
-  assert(instructions[line->ins.op].flow != DIRECTIVE);
+  assert(line->op != OP_NONE && line->op != OP_LABEL);
+  assert(instructions[line->op].flow != DIRECTIVE);
 
   set_target(line, NULL);
   if (*line->comment) {
     line->opcode = "";
     line->operand = "";
-    line->ins = (Decoded){0};
+    line->op = OP_NONE;
+    line->mode = INHERENT;
     return;
   }
 
@@ -517,10 +529,10 @@ static bool remove_branches_to_next(Program *prog)
       last = NULL;
       continue;
     }
-    if (line->ins.op == OP_NONE) {
+    if (line->op == OP_NONE) {
       continue;
     }
-    if (line->ins.op == OP_LABEL) {
+    if (line->op == OP_LABEL) {
       if (!last) {
         last = line;
       }
@@ -572,18 +584,18 @@ static bool shorten_jumps(Program *prog)
   for (Line *line = prog->tail; line; line = line->prev) {
     if (line->locked || line->unsupported) {
       target = NULL;
-    } else if (line->ins.op == OP_LABEL) {
+    } else if (line->op == OP_LABEL) {
       line->jump_target = target;
       line->visited = false;
       line->destination = NULL;
-    } else if (line->ins.op != OP_NONE) {
-      target = line->ins.op == OP_JMP ? line->target : NULL;
+    } else if (line->op != OP_NONE) {
+      target = line->op == OP_JMP ? line->target : NULL;
     }
   }
 
   bool changed = false;
   for (Line *line = prog->head; line; line = line->next) {
-    if (line->locked || line->ins.op != OP_JMP || !line->target) {
+    if (line->locked || line->op != OP_JMP || !line->target) {
       continue;
     }
     Line *dest = follow_jumps(line->target);
@@ -598,7 +610,7 @@ static bool shorten_jumps(Program *prog)
 static bool remove_cpx_zero(Program *prog, Line *line)
 {
   // On the MC6800, LDX and STX set N, Z and V just like CPX #0.
-  if (line->ins.op != OP_LDX && line->ins.op != OP_STX) {
+  if (line->op != OP_LDX && line->op != OP_STX) {
     return false;
   }
 
@@ -606,7 +618,7 @@ static bool remove_cpx_zero(Program *prog, Line *line)
   if (!p || p->locked || p->unsupported) {
     return false;
   }
-  if (p->ins.op != OP_CPX || strcmp(p->operand, "#0")) {
+  if (p->op != OP_CPX || strcmp(p->operand, "#0")) {
     return false;
   }
   if (!strncmp(p->comment, ";@", 2)) {
@@ -619,7 +631,7 @@ static bool remove_cpx_zero(Program *prog, Line *line)
 
 static bool invert_branch(Program *prog, Line *line)
 {
-  const Instruction *ins = &instructions[line->ins.op];
+  const Instruction *ins = &instructions[line->op];
   if (ins->flow != JXX || !line->target) {
     return false;
   }
@@ -628,24 +640,24 @@ static bool invert_branch(Program *prog, Line *line)
   if (!jump || jump->locked || jump->unsupported) {
     return false;
   }
-  if (jump->ins.op != OP_JMP || !jump->target) {
+  if (jump->op != OP_JMP || !jump->target) {
     return false;
   }
   if (jump->next != line->target || !strncmp(jump->comment, ";@", 2)) {
     return false;
   }
 
-  Opcode op = ins->inverse;
-  line->opcode = instructions[op].name;
+  line->op = ins->inverse;
+  line->opcode = instructions[line->op].name;
   redirect_jump(line, jump->target);
-  line->ins = decode(op, line->operand, line->lineno);
+  assert(line->mode == address_mode(line->op, line->operand));
   remove_instruction(prog, jump);
   return true;
 }
 
 static bool remove_unreachable(Program *prog, Line *line)
 {
-  Flow flow = instructions[line->ins.op].flow;
+  Flow flow = instructions[line->op].flow;
   if (flow != JUMP && flow != RETURN) {
     return false;
   }
@@ -654,8 +666,8 @@ static bool remove_unreachable(Program *prog, Line *line)
   if (!p || p->locked || p->unsupported) {
     return false;
   }
-  if (p->ins.op == OP_NONE || p->ins.op == OP_LABEL
-      || instructions[p->ins.op].flow == DIRECTIVE) {
+  if (p->op == OP_NONE || p->op == OP_LABEL
+      || instructions[p->op].flow == DIRECTIVE) {
     return false;
   }
   if (!strncmp(p->comment, ";@", 2)) {
@@ -671,13 +683,13 @@ static bool flags_dead(Line *line, int flags, int *remaining)
 {
   while (line && *remaining > 0) {
     (*remaining)--;
-    if (line->locked || line->unsupported || (line->ins.read & flags)) {
+    if (line->locked || line->unsupported || (registers_read(line) & flags)) {
       return false;
     }
 
-    switch (instructions[line->ins.op].flow) {
+    switch (instructions[line->op].flow) {
     case NORMAL:
-      flags &= ~line->ins.write;
+      flags &= ~instructions[line->op].write;
       if (!flags) {
         return true;
       }
@@ -707,13 +719,13 @@ static bool remove_tst(Program *prog, Line *line)
   }
 
   // These instructions set N, Z and V like TST, but leave C unchanged.
-  Opcode op = line->ins.op;
-  if (p->ins.op == OP_TSTA) {
+  Opcode op = line->op;
+  if (p->op == OP_TSTA) {
     if (op != OP_LDAA && op != OP_STAA && op != OP_ANDA
         && op != OP_ORAA && op != OP_EORA) {
       return false;
     }
-  } else if (p->ins.op == OP_TSTB) {
+  } else if (p->op == OP_TSTB) {
     if (op != OP_LDAB && op != OP_STAB && op != OP_ANDB
         && op != OP_ORAB && op != OP_EORB) {
       return false;
@@ -751,7 +763,7 @@ static bool peephole(Program *prog)
 static void output(Line *line)
 {
   for (; line; line = line->next) {
-    switch (line->ins.op) {
+    switch (line->op) {
     case OP_NONE:
       break;
     case OP_LABEL:

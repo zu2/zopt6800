@@ -1,4 +1,3 @@
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -199,51 +198,24 @@ static int direct_address(const char *p)
   return end != p && !*end && value < 256;
 }
 
-static AddrMode address_mode(const Instruction *ins, const char *operand)
+AddrMode address_mode(Opcode op, const char *operand)
 {
-  if (!*operand) {
-    return INHERENT;
-  }
-  if (*operand == '#') {
-    return IMMEDIATE;
-  }
-
-  size_t len = strlen(operand);
-  if (len > 2 && !strcasecmp(operand + len - 2, ",x")) {
-    return INDEXED;
-  }
-  if (ins->size[RELATIVE]) {
-    return RELATIVE;
-  }
-  if (ins->size[DIRECT] && direct_address(operand)) {
-    return DIRECT;
-  }
-  return EXTENDED;
-}
-
-Decoded decode(Opcode op, const char *operand, int lineno)
-{
-  Decoded d = {0};
-
-  d.op = op;
   const Instruction *ins = &instructions[op];
-  d.mode = address_mode(ins, operand);
-  d.size = ins->size[d.mode];
-  if (!d.size) {
-    fprintf(stderr, "line %d: invalid addressing mode: %s %s\n",
-            lineno, ins->name, operand);
-    exit(1);
-  }
+  size_t len = strlen(operand);
+  AddrMode mode;
 
-  d.cycles = ins->cycles[d.mode];
-  d.taken_cycles = d.cycles;
-  if (ins->flow == JXX) {
-    d.taken_cycles += instructions[OP_JMP].cycles[EXTENDED];
+  if (!len) {
+    mode = INHERENT;
+  } else if (*operand == '#') {
+    mode = IMMEDIATE;
+  } else if (len > 2 && !strcasecmp(operand + len - 2, ",x")) {
+    mode = INDEXED;
+  } else if (ins->size[RELATIVE]) {
+    mode = RELATIVE;
+  } else if (ins->size[DIRECT] && direct_address(operand)) {
+    mode = DIRECT;
+  } else {
+    mode = EXTENDED;
   }
-  d.read = ins->read;
-  d.write = ins->write;
-  if (d.mode == INDEXED) {
-    d.read |= X;
-  }
-  return d;
+  return ins->size[mode] ? mode : INVALID_MODE;
 }

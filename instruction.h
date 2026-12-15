@@ -147,6 +147,7 @@ typedef enum {
 } Opcode;
 
 typedef enum {
+  INVALID_MODE = -1,
   INHERENT, IMMEDIATE, DIRECT, INDEXED, EXTENDED, RELATIVE, MODE_COUNT
 } AddrMode;
 
@@ -182,18 +183,8 @@ typedef struct {
   Opcode inverse;
 } Instruction;
 
-typedef struct {
-  Opcode op;
-  AddrMode mode;
-  int size;
-  int cycles;
-  int taken_cycles;
-  int read;
-  int write;
-} Decoded;
-
 extern const Instruction instructions[OP_COUNT];
 Opcode lookup(const char *name);
-Decoded decode(Opcode op, const char *operand, int lineno);
+AddrMode address_mode(Opcode op, const char *operand);
 
 #endif
