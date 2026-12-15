@@ -1275,8 +1275,12 @@ static bool remove_redundant_loads(Program *prog)
   return changed;
 }
 
-// Return -1 for expressions and out-of-range constants.
-static int parse_imm8(const char *p)
+typedef struct {
+  bool known;
+  uint8_t value;
+} Constant;
+
+static Constant parse_imm8(const char *p)
 {
   char part = *p;
   if (part == '<' || part == '>') {
@@ -1294,27 +1298,27 @@ static int parse_imm8(const char *p)
     base = 16;
     p += 2;
   } else if (*p == '0' && p[1]) {
-    return -1;
+    return (Constant){0};
   }
 
   if (!isxdigit((unsigned char)*p)) {
-    return -1;
+    return (Constant){0};
   }
   char *end;
   long value = strtol(p, &end, base);
   if (*end || value > (negative ? 32768 : 65535)) {
-    return -1;
+    return (Constant){0};
   }
   if (negative) {
     value = -value;
   }
   if (part == '>') {
-    return ((unsigned long)value >> 8) & 255;
+    return (Constant){true, (uint8_t)((unsigned long)value >> 8)};
   }
   if (part != '<' && (value < -128 || value > 255)) {
-    return -1;
+    return (Constant){0};
   }
-  return value & 255;
+  return (Constant){true, (uint8_t)value};
 }
 
 static void normalize(Program *prog)
@@ -1326,7 +1330,8 @@ static void normalize(Program *prog)
     if (line->op != OP_ANDA && line->op != OP_ANDB) {
       continue;
     }
-    if (!strncmp(line->comment, ";@", 2) || parse_imm8(line->operand + 1) != 0) {
+    Constant imm = parse_imm8(line->operand + 1);
+    if (!imm.known || imm.value != 0 || !strncmp(line->comment, ";@", 2)) {
       continue;
     }
 
@@ -1338,11 +1343,6 @@ static void normalize(Program *prog)
     line->opcode = instructions[line->op].name;
   }
 }
-
-typedef struct {
-  bool known;
-  uint8_t value;
-} Constant;
 
 typedef struct {
   Constant a;
@@ -1408,14 +1408,14 @@ static bool try_imm_to_inh(Line *line, Constants regs)
   if (line->mode != IMMEDIATE || !strncmp(line->comment, ";@", 2)) {
     return false;
   }
-  int value = parse_imm8(line->operand + 1);
-  if (value < 0) {
+  Constant imm = parse_imm8(line->operand + 1);
+  if (!imm.known) {
     return false;
   }
 
   Opcode op = OP_NONE;
   for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
-    if (rules[i].op != line->op || rules[i].value != value) {
+    if (rules[i].op != line->op || rules[i].value != imm.value) {
       continue;
     }
     int remaining = flag_liveness_limit;
@@ -1425,7 +1425,7 @@ static bool try_imm_to_inh(Line *line, Constants regs)
     break;
   }
   if (op == OP_NONE) {
-    op = shorter_load(line->op, value, regs);
+    op = shorter_load(line->op, imm.value, regs);
   }
   if (op == OP_NONE) {
     return false;
@@ -1610,10 +1610,7 @@ static void update_constants(Constants *regs, const Line *line)
   Constant result = {0};
   if ((line->op == OP_LDAA || line->op == OP_LDAB)
       && line->mode == IMMEDIATE) {
-    int value = parse_imm8(line->operand + 1);
-    if (value >= 0) {
-      result = (Constant){true, value};
-    }
+    result = parse_imm8(line->operand + 1);
   }
 
   const Instruction *ins = &instructions[line->op];
