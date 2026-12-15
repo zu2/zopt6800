@@ -1312,6 +1312,28 @@ static int parse_imm8(const char *p)
   return value & 255;
 }
 
+static void normalize(Program *prog)
+{
+  for (Line *line = prog->head; line; line = line->next) {
+    if (line->locked || line->unsupported || line->mode != IMMEDIATE) {
+      continue;
+    }
+    if (line->op != OP_ANDA && line->op != OP_ANDB) {
+      continue;
+    }
+    if (!strncmp(line->comment, ";@", 2) || parse_imm8(line->operand + 1) != 0) {
+      continue;
+    }
+
+    if (line->op == OP_ANDA) {
+      line->op = OP_LDAA;
+    } else {
+      line->op = OP_LDAB;
+    }
+    line->opcode = instructions[line->op].name;
+  }
+}
+
 static bool try_imm_to_inh(Line *line)
 {
   static const struct {
@@ -1330,8 +1352,6 @@ static bool try_imm_to_inh(Line *line)
     {OP_ADDB, 255, OP_DECB, H | C},
     {OP_SUBA, 255, OP_INCA, C},
     {OP_SUBB, 255, OP_INCB, C},
-    {OP_ANDA,   0, OP_CLRA, C},
-    {OP_ANDB,   0, OP_CLRB, C},
     {OP_EORA, 255, OP_COMA, C},
     {OP_EORB, 255, OP_COMB, C},
   };
@@ -1489,6 +1509,8 @@ static void shorten_instructions(Program *prog)
 
 static void optimize(Program *prog)
 {
+  normalize(prog);
+
   for (;;) {
     bool changed = simplify_branches(prog);
     changed |= peephole(prog);

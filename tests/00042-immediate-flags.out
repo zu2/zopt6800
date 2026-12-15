@@ -19,3 +19,14 @@
 L1:
 	addb	#1
 	rts
+
+	ldaa	#0
+	adcb	#1
+	ldab	#<256
+	adca	#1
+	anda	#1
+	andb	#0	;@test
+	;@opt off
+	anda	#0
+	;@opt on
+	rts
