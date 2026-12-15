@@ -1,0 +1,5 @@
+# Invalid after substitution
+
+	ldaa %1
+=
+	staa %1

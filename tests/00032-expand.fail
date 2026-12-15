@@ -1,0 +1,2 @@
+line 1: invalid addressing mode: staa #10
+tests/00032-expand.rules:5: invalid replacement (rule at line 3)

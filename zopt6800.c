@@ -43,7 +43,7 @@ typedef struct {
   Line *tail;
 } Program;
 
-static char *read_input(void)
+static char *read_input(FILE *fp, const char *path)
 {
   char *buf;
   size_t len;
@@ -56,14 +56,14 @@ static char *read_input(void)
   char block[4096];
   size_t n;
 
-  while ((n = fread(block, 1, sizeof(block), stdin)) > 0) {
+  while ((n = fread(block, 1, sizeof(block), fp)) > 0) {
     if (fwrite(block, 1, n, out) != n) {
       perror("open_memstream");
       exit(1);
     }
   }
-  if (ferror(stdin)) {
-    perror("stdin");
+  if (ferror(fp)) {
+    perror(path);
     exit(1);
   }
   if (fclose(out) == EOF) {
@@ -132,7 +132,7 @@ static void parse_operand(Line *line, char *p)
   }
 }
 
-static Line *new_line(char *text, int lineno)
+static Line *new_line(const char *text, int lineno)
 {
   Line *line = calloc(1, sizeof(Line));
 
@@ -210,36 +210,262 @@ static Line *parse_line(char *text, int lineno)
   return first;
 }
 
+static void append_line(Program *prog, Line *line)
+{
+  line->prev = prog->tail;
+  line->next = NULL;
+  if (prog->tail) {
+    prog->tail->next = line;
+  } else {
+    prog->head = line;
+  }
+  prog->tail = line;
+}
+
+static char *next_line(char **input)
+{
+  char *text = *input;
+  char *p = text + strcspn(text, "\r\n");
+  if (*p == '\r') {
+    *p++ = '\0';
+  }
+  if (*p == '\n') {
+    *p++ = '\0';
+  }
+  *input = p;
+  return text;
+}
+
 static Program read_lines(char *p)
 {
-  Line *head = NULL;
-  Line *tail = NULL;
+  Program prog = {0};
   int lineno = 1;
 
   while (*p) {
-    char *text = p;
-
-    p += strcspn(p, "\r\n");
-    if (*p == '\r') {
-      *p++ = '\0';
-    }
-    if (*p == '\n') {
-      *p++ = '\0';
-    }
-
+    char *text = next_line(&p);
     Line *line = parse_line(text, lineno++);
-    if (tail) {
-      tail->next = line;
-    } else {
-      head = line;
-    }
-    line->prev = tail;
-    tail = line;
-    while (tail->next) {
-      tail = tail->next;
+    while (line) {
+      Line *next = line->next;
+      append_line(&prog, line);
+      line = next;
     }
   }
-  return (Program){head, tail};
+  return prog;
+}
+
+typedef struct Rule Rule;
+struct Rule {
+  Rule *next;
+  const char *path;
+  int lineno;
+  Program pattern;
+  Program replacement;
+};
+
+typedef struct {
+  const char *start;
+  size_t len;
+} Capture;
+
+static void rule_error(Rule *rule, int lineno, const char *message)
+{
+  fprintf(stderr, "%s:%d: %s (rule at line %d)\n",
+          rule->path, lineno, message, rule->lineno);
+  exit(1);
+}
+
+static char *read_rule_line(char **input, int *lineno)
+{
+  while (**input) {
+    (*lineno)++;
+    char *p = skip_space(next_line(input));
+    if (*p == '#') {
+      continue;
+    }
+    size_t len = strlen(p);
+    while (len && (p[len - 1] == ' ' || p[len - 1] == '\t')) {
+      p[--len] = '\0';
+    }
+    return p;
+  }
+  return NULL;
+}
+
+static void add_rule_line(Rule *rule, Program *part, char *p, int lineno, bool *bound)
+{
+  Line *line = new_line(p, lineno);
+  size_t len = strcspn(p, " \t");
+  line->opcode = strndup(p, len);
+  Opcode op = lookup(line->opcode);
+  if (op == OP_NONE || instructions[op].flow == DIRECTIVE) {
+    rule_error(rule, lineno, "expected instruction");
+  }
+
+  char *operand = skip_space(p + len);
+  if (strpbrk(operand, " \t;") || !strcasecmp(operand, ",x")) {
+    rule_error(rule, lineno, "invalid operand");
+  }
+  char *var = strchr(operand, '%');
+  if (var) {
+    if (var[1] < '1' || var[1] > '9' || strchr(var + 2, '%')) {
+      rule_error(rule, lineno, "expected one variable per operand");
+    }
+    int n = var[1] - '0';
+    if (part == &rule->pattern) {
+      bound[n] = true;
+    } else if (!bound[n]) {
+      rule_error(rule, lineno, "undefined variable");
+    }
+  }
+  line->operand = operand;
+  line->op = op;
+  if (!var && address_mode(op, operand) == INVALID_MODE) {
+    rule_error(rule, lineno, "invalid addressing mode");
+  }
+  append_line(part, line);
+}
+
+static Rule *read_rules(const char *path)
+{
+  FILE *fp = fopen(path, "r");
+  if (!fp) {
+    perror(path);
+    exit(1);
+  }
+
+  char *input = read_input(fp, path);
+  fclose(fp);
+
+  Rule *head = NULL;
+  Rule **next = &head;
+  int lineno = 0;
+  char *p;
+  while ((p = read_rule_line(&input, &lineno))) {
+    if (!*p) {
+      continue;
+    }
+
+    Rule *rule = calloc(1, sizeof(Rule));
+    rule->path = path;
+    rule->lineno = lineno;
+    bool bound[10] = {false};
+    while (strcmp(p, "=")) {
+      add_rule_line(rule, &rule->pattern, p, lineno, bound);
+      p = read_rule_line(&input, &lineno);
+      if (!p || !*p) {
+        rule_error(rule, lineno, "expected '='");
+      }
+    }
+    if (!rule->pattern.head) {
+      rule_error(rule, lineno, "empty pattern");
+    }
+
+    while ((p = read_rule_line(&input, &lineno)) && *p) {
+      add_rule_line(rule, &rule->replacement, p, lineno, bound);
+    }
+    *next = rule;
+    next = &rule->next;
+  }
+  return head;
+}
+
+static bool match_operand(const char *pattern, const char *operand, Capture *vars)
+{
+  const char *p = strchr(pattern, '%');
+  if (!p) {
+    return !strcmp(pattern, operand);
+  }
+
+  size_t prefix = p - pattern;
+  size_t suffix = strlen(p + 2);
+  size_t len = strlen(operand);
+  if (len <= prefix + suffix || strncmp(pattern, operand, prefix)
+      || strcmp(p + 2, operand + len - suffix)) {
+    return false;
+  }
+
+  Capture *v = &vars[p[1] - '0'];
+  operand += prefix;
+  len -= prefix + suffix;
+  if (v->start) {
+    return v->len == len && !strncmp(v->start, operand, len);
+  }
+  *v = (Capture){operand, len};
+  return true;
+}
+
+static char *expand_operand(char *operand, Capture *vars)
+{
+  char *p = strchr(operand, '%');
+  if (!p) {
+    return operand;
+  }
+
+  Capture v = vars[p[1] - '0'];
+  size_t prefix = p - operand;
+  char *buf = malloc(prefix + v.len + strlen(p + 2) + 1);
+  if (!buf) {
+    perror("malloc");
+    exit(1);
+  }
+  memcpy(buf, operand, prefix);
+  memcpy(buf + prefix, v.start, v.len);
+  strcpy(buf + prefix + v.len, p + 2);
+  return buf;
+}
+
+static void apply_rules(Program *prog, Rule *rules)
+{
+  Program result = {0};
+  Line *line = prog->head;
+  while (line) {
+    Rule *rule;
+    Line *end = NULL;
+    Capture vars[10];
+    for (rule = rules; rule; rule = rule->next) {
+      memset(vars, 0, sizeof(vars));
+      end = line;
+      Line *p = rule->pattern.head;
+      while (p && end && !end->locked && !end->unsupported
+             && p->op == end->op && strncmp(end->comment, ";@", 2)
+             && match_operand(p->operand, end->operand, vars)) {
+        p = p->next;
+        end = end->next;
+      }
+      if (!p) {
+        break;
+      }
+    }
+    if (!rule) {
+      Line *next = line->next;
+      append_line(&result, line);
+      line = next;
+      continue;
+    }
+
+    for (Line *p = rule->replacement.head; p; p = p->next) {
+      Line *out = new_line(line->text, line->lineno);
+      out->opcode = p->opcode;
+      out->operand = expand_operand(p->operand, vars);
+      out->op = p->op;
+      out->mode = address_mode(out->op, out->operand);
+      if (out->mode == INVALID_MODE || !strcasecmp(out->operand, ",x")) {
+        fprintf(stderr, "line %d: invalid addressing mode: %s %s\n",
+                out->lineno, out->opcode, out->operand);
+        rule_error(rule, p->lineno, "invalid replacement");
+      }
+      append_line(&result, out);
+    }
+    while (line != end) {
+      if (*line->comment) {
+        Line *out = new_line(line->text, line->lineno);
+        out->comment = line->comment;
+        append_line(&result, out);
+      }
+      line = line->next;
+    }
+  }
+  *prog = result;
 }
 
 static void mark_locked_lines(Line *line)
@@ -788,7 +1014,7 @@ static void output(Line *line)
 
 static void usage(void)
 {
-  fprintf(stderr, "usage: zopt6800 [--dump] [--flag-liveness-limit 0..%d]\n",
+  fprintf(stderr, "usage: zopt6800 [--dump] [--rules file] [--flag-liveness-limit 0..%d]\n",
           MAX_FLAG_LIVENESS_LIMIT);
   exit(2);
 }
@@ -796,15 +1022,20 @@ static void usage(void)
 int main(int argc, char **argv)
 {
   static const struct option options[] = {
+    {"rules", required_argument, NULL, 'r'},
     {"dump", no_argument, NULL, 'd'},
     {"flag-liveness-limit", required_argument, NULL, 'f'},
     {NULL, 0, NULL, 0}
   };
 
+  const char *path = NULL;
   bool show = false;
   int c;
   while ((c = getopt_long(argc, argv, "", options, NULL)) != -1) {
     switch (c) {
+    case 'r':
+      path = optarg;
+      break;
     case 'd':
       show = true;
       break;
@@ -825,10 +1056,13 @@ int main(int argc, char **argv)
     usage();
   }
 
-  char *input = read_input();
+  char *input = read_input(stdin, "stdin");
   Program prog = read_lines(input);
 
   mark_locked_lines(prog.head);
+  if (path) {
+    apply_rules(&prog, read_rules(path));
+  }
   resolve_labels(prog.head);
   if (show) {
     dump(prog.head);

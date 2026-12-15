@@ -1,0 +1,4 @@
+ldaa %1
+ldab %2
+=
+ldab %1+%2

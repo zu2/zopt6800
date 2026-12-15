@@ -1,0 +1,17 @@
+	ldaa %1
+	ldab %2
+=
+	ldab %1
+
+	ldaa %1
+	ldab %2
+=
+	clra
+
+	ldab %1
+=
+	clrb
+
+# Delete NOP
+	nop
+=

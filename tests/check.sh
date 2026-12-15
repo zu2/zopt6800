@@ -15,12 +15,21 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' 0
 
+run()
+{
+    if [ -f "$rules" ]; then
+        set -- --rules "$rules" "$@"
+    fi
+    "$opt" "$@"
+}
+
 check()
 {
+    rules=${1%.s}.rules
     expected=${1%.s}.fail
     if [ -f "$expected" ]; then
         status=0
-        "$opt" < "$1" > "$tmp/out" 2> "$tmp/err" || status=$?
+        run < "$1" > "$tmp/out" 2> "$tmp/err" || status=$?
         test "$status" -eq 1 || return 1
         test ! -s "$tmp/out" || return 1
         diff -u "$expected" "$tmp/err" || return 1
@@ -32,10 +41,10 @@ check()
     fi
     if [ -f "${1%.s}.dump" ]; then
         expected=${1%.s}.dump
-        "$opt" --dump < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
+        run --dump < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
     elif [ -f "${1%.s}.out" ]; then
         expected=${1%.s}.out
-        "$opt" < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
+        run < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
     else
         echo "Missing .dump or .out for $1" >&2
         return 1

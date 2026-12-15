@@ -1,0 +1,10 @@
+	ldab	a
+	; note
+	ldaa	c
+L1:
+	clrb
+	;@opt off
+	ldaa	e
+	ldab	f
+	;@opt on
+	; removed
