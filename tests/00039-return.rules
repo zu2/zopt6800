@@ -1,2 +1,2 @@
-;@call func -
+;@call func none
 ;@return C

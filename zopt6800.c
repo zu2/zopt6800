@@ -333,6 +333,7 @@ struct CallFlags {
   int flags;
 };
 
+static const char *noalias_prefix;
 static CallFlags *calls;
 static int default_flags = -1;
 static int return_flags = -1;
@@ -359,7 +360,7 @@ static bool read_flag_directive(char *p)
     return false;
   }
   int flags = 0;
-  if (strcmp(mask, "-")) {
+  if (strcmp(mask, "none") && strcmp(mask, "-")) {
     for (; *mask; mask++) {
       int bit;
       switch (*mask) {
@@ -414,6 +415,19 @@ static Rule *read_rules(const char *path)
   char *p;
   while ((p = read_rule_line(&input, &lineno))) {
     if (!*p) {
+      continue;
+    }
+
+    if (!strncmp(p, ";@noalias", 9) && (!p[9] || p[9] == ' ' || p[9] == '\t')) {
+      char *prefix = skip_space(p + 9);
+      size_t len = strlen(prefix);
+      if (noalias_prefix || len < 3 || prefix[0] != '"' || prefix[len - 1] != '"'
+          || skip_symbol(prefix + 1) != prefix + len - 1) {
+        fprintf(stderr, "%s:%d: invalid noalias directive\n", path, lineno);
+        exit(1);
+      }
+      prefix[len - 1] = '\0';
+      noalias_prefix = prefix + 1;
       continue;
     }
 
@@ -1097,8 +1111,16 @@ static bool may_overlap(const Line *store, const Line *load)
   size_t a, b;
   int dst = operand_offset(store, &a);
   int src = operand_offset(load, &b);
-  if (dst < 0 || src < 0 || a != b || strncmp(store->operand, load->operand, a)) {
+  if (dst < 0 || src < 0) {
     return true;
+  }
+  if (a != b || strncmp(store->operand, load->operand, a)) {
+    if (!noalias_prefix || !a || !b) {
+      return true;
+    }
+    size_t len = strlen(noalias_prefix);
+    return strncmp(store->operand, noalias_prefix, len)
+        || strncmp(load->operand, noalias_prefix, len);
   }
   int width = (store->op == OP_STX || store->op == OP_STS) ? 2 : 1;
   int size = load->op == OP_LDX ? 2 : 1;

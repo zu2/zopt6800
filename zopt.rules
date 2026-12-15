@@ -1,5 +1,6 @@
-;@call default -
-;@return -
+;@noalias "_"
+;@call default none
+;@return none
 ;@call __eq8 Z
 ;@call __ne8 Z
 ;@call __lt8s NV
