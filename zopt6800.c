@@ -22,7 +22,30 @@ typedef enum {
   X_UNKNOWN,
 } XState;
 
+typedef struct Location Location;
+
+struct Location {
+  const Line *line;
+  const Location *next;
+};
+
+typedef struct {
+  bool value_known;
+  uint16_t value;
+  const Location *locations;
+} Register;
+
+typedef struct {
+  Register a;
+  Register b;
+  Register x;
+  bool ab_equal;
+  bool x_is_sp_plus_1;
+} Registers;
+
 struct Line {
+  Registers before;
+  Location location;
   Line *prev;
   Line *next;
   int lineno;
@@ -1137,7 +1160,7 @@ static bool may_overlap(const Line *store, const Line *load)
         || strncmp(load->operand, noalias_prefix, len);
   }
   int width = (store->op == OP_STX || store->op == OP_STS) ? 2 : 1;
-  int size = load->op == OP_LDX ? 2 : 1;
+  int size = (load->op == OP_LDX || load->op == OP_STX) ? 2 : 1;
   return dst < src + size && src < dst + width;
 }
 
@@ -1622,6 +1645,186 @@ static void update_constants(Constants *regs, const Line *line)
   }
 }
 
+static void add_location(Register *reg, Line *line)
+{
+  size_t base;
+  if (operand_offset(line, &base) < 0) {
+    return;
+  }
+  line->location = (Location){line, reg->locations};
+  reg->locations = &line->location;
+}
+
+static bool has_location(const Register *reg, const Line *line)
+{
+  for (const Location *p = reg->locations; p; p = p->next) {
+    if (!strcmp(p->line->operand, line->operand)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static void invalidate_locations(Register *reg, const Line *line)
+{
+  int writes = instructions[line->op].write;
+  for (const Location *p = reg->locations; p; p = p->next) {
+    if (((writes & X) && p->line->mode == INDEXED)
+        || ((writes & MEM) && ((writes & S) || may_overlap(line, p->line)))) {
+      reg->locations = NULL;
+      return;
+    }
+  }
+}
+
+static void update_registers(Registers *regs, Line *line)
+{
+  const Registers *before = &line->before;
+  int writes = instructions[line->op].write;
+  if (writes & A) {
+    regs->a = (Register){0};
+  }
+  if (writes & B) {
+    regs->b = (Register){0};
+  }
+  if (writes & X) {
+    regs->x = (Register){0};
+  }
+  if (writes & (A | B)) {
+    regs->ab_equal = false;
+  }
+  if (writes & (X | S)) {
+    regs->x_is_sp_plus_1 = false;
+  }
+  if (writes & (X | MEM)) {
+    invalidate_locations(&regs->a, line);
+    invalidate_locations(&regs->b, line);
+    invalidate_locations(&regs->x, line);
+  }
+
+  switch (line->op) {
+  case OP_TAB:
+    regs->b = before->a;
+    regs->ab_equal = true;
+    break;
+  case OP_TBA:
+    regs->a = before->b;
+    regs->ab_equal = true;
+    break;
+  case OP_TSX:
+  case OP_TXS:
+    regs->x_is_sp_plus_1 = true;
+    break;
+  case OP_CLRA:
+    regs->a = (Register){.value_known = true, .value = 0};
+    break;
+  case OP_CLRB:
+    regs->b = (Register){.value_known = true, .value = 0};
+    break;
+  case OP_INCA:
+  case OP_DECA:
+    regs->a.value_known = before->a.value_known;
+    regs->a.value = (uint8_t)(before->a.value + (line->op == OP_INCA ? 1 : -1));
+    break;
+  case OP_INCB:
+  case OP_DECB:
+    regs->b.value_known = before->b.value_known;
+    regs->b.value = (uint8_t)(before->b.value + (line->op == OP_INCB ? 1 : -1));
+    break;
+  case OP_LDAA:
+    if (line->mode == IMMEDIATE) {
+      Constant imm = parse_imm8(line->operand + 1);
+      regs->a.value_known = imm.known;
+      regs->a.value = imm.value;
+    } else if (has_location(&before->b, line)) {
+      regs->a = before->b;
+      regs->ab_equal = true;
+    } else if (has_location(&before->a, line)) {
+      regs->a = before->a;
+      regs->ab_equal = before->ab_equal;
+    } else {
+      add_location(&regs->a, line);
+    }
+    break;
+  case OP_LDAB:
+    if (line->mode == IMMEDIATE) {
+      Constant imm = parse_imm8(line->operand + 1);
+      regs->b.value_known = imm.known;
+      regs->b.value = imm.value;
+    } else if (has_location(&before->a, line)) {
+      regs->b = before->a;
+      regs->ab_equal = true;
+    } else if (has_location(&before->b, line)) {
+      regs->b = before->b;
+      regs->ab_equal = before->ab_equal;
+    } else {
+      add_location(&regs->b, line);
+    }
+    break;
+  case OP_STAA:
+    add_location(&regs->a, line);
+    break;
+  case OP_STAB:
+    add_location(&regs->b, line);
+    break;
+  case OP_LDX:
+    if (line->mode != IMMEDIATE && line->mode != INDEXED) {
+      add_location(&regs->x, line);
+    }
+    break;
+  case OP_STX:
+    add_location(&regs->x, line);
+    break;
+  default:
+    break;
+  }
+}
+
+static void analyze_registers(Line *line)
+{
+  Registers regs = {0};
+  for (; line; line = line->next) {
+    Flow flow = instructions[line->op].flow;
+    if (line->locked || line->unsupported || line->op == OP_LABEL || line->op == OP_NONE
+        || flow == DIRECTIVE || !strncmp(line->comment, ";@", 2)) {
+      regs = (Registers){0};
+      line->before = regs;
+      continue;
+    }
+    line->before = regs;
+    if (flow == NORMAL || flow == BXX || flow == JXX) {
+      update_registers(&regs, line);
+    } else {
+      regs = (Registers){0};
+    }
+  }
+}
+
+static void dump_register_state(const Line *line)
+{
+  for (; line; line = line->next) {
+    const Registers *regs = &line->before;
+    printf("%d|%s|%s", line->lineno, line->mnemonic, line->operand);
+    const Register *list[] = {&regs->a, &regs->b, &regs->x};
+    for (int i = 0; i < 3; i++) {
+      char name = "ABX"[i];
+      if (list[i]->value_known) {
+        printf("|%c=%u", name, (unsigned)list[i]->value);
+      }
+      for (const Location *p = list[i]->locations; p; p = p->next) {
+        printf("|%c=[%s]", name, p->line->operand);
+      }
+    }
+    if (regs->ab_equal) {
+      printf("|A=B");
+    }
+    if (regs->x_is_sp_plus_1) {
+      printf("|X=SP+1");
+    }
+    printf("\n");
+  }
+}
+
 static void shorten_instructions(Program *prog)
 {
   if (!flag_liveness_limit) {
@@ -1698,7 +1901,7 @@ static void output(Line *line)
 
 static void usage(void)
 {
-  fprintf(stderr, "usage: zopt6800 [--dump] [--rules file] [--flag-liveness-limit 0..%d]\n",
+  fprintf(stderr, "usage: zopt6800 [--dump | --dump-registers] [--rules file] [--flag-liveness-limit 0..%d]\n",
           MAX_FLAG_LIVENESS_LIMIT);
   exit(2);
 }
@@ -1707,6 +1910,7 @@ int main(int argc, char **argv)
 {
   static const struct option options[] = {
     {"rules", required_argument, NULL, 'r'},
+    {"dump-registers", no_argument, NULL, 'R'},
     {"dump", no_argument, NULL, 'd'},
     {"flag-liveness-limit", required_argument, NULL, 'f'},
     {NULL, 0, NULL, 0}
@@ -1714,11 +1918,15 @@ int main(int argc, char **argv)
 
   const char *rules_path = NULL;
   bool dump_only = false;
+  bool show_registers = false;
   int c;
   while ((c = getopt_long(argc, argv, "", options, NULL)) != -1) {
     switch (c) {
     case 'r':
       rules_path = optarg;
+      break;
+    case 'R':
+      show_registers = true;
       break;
     case 'd':
       dump_only = true;
@@ -1736,7 +1944,7 @@ int main(int argc, char **argv)
       usage();
     }
   }
-  if (optind != argc) {
+  if (optind != argc || (show_registers && dump_only)) {
     usage();
   }
 
@@ -1748,7 +1956,10 @@ int main(int argc, char **argv)
     apply_rules(&prog, read_rules(rules_path));
   }
   resolve_labels(prog.head);
-  if (dump_only) {
+  if (show_registers) {
+    analyze_registers(prog.head);
+    dump_register_state(prog.head);
+  } else if (dump_only) {
     dump(prog.head);
   } else {
     optimize(&prog);

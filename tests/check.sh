@@ -39,14 +39,17 @@ check()
     if [ ! -f "$err" ]; then
         err=/dev/null
     fi
-    if [ -f "${1%.s}.dump" ]; then
+    if [ -f "${1%.s}.regs" ]; then
+        expected=${1%.s}.regs
+        run --dump-registers < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
+    elif [ -f "${1%.s}.dump" ]; then
         expected=${1%.s}.dump
         run --dump < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
     elif [ -f "${1%.s}.out" ]; then
         expected=${1%.s}.out
         run < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
     else
-        echo "Missing .dump or .out for $1" >&2
+        echo "Missing .regs, .dump or .out for $1" >&2
         return 1
     fi
     diff -u "$err" "$tmp/err" || return 1
