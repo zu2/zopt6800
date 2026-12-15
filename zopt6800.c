@@ -1164,7 +1164,10 @@ static bool try_remove_load(Program *prog, Line *line)
   for (Line *p = line->prev; p && limit > 0; p = p->prev, limit--) {
     const Instruction *ins = &instructions[p->op];
     if (p->locked || p->unsupported || p->op == OP_NONE || p->op == OP_LABEL
-        || ins->flow != NORMAL || !strncmp(p->comment, ";@", 2)) {
+        || !strncmp(p->comment, ";@", 2)) {
+      return false;
+    }
+    if (ins->flow != NORMAL && ins->flow != BXX && ins->flow != JXX) {
       return false;
     }
     // LDX 0,X changes the base of the next LDX 0,X.
