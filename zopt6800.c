@@ -40,14 +40,8 @@ typedef struct {
 } Registers;
 
 typedef struct {
-  int nwords;
-  uint64_t bits[];
-} BlockSet;
-
-typedef struct {
   Block *blocks;
   int nblocks;
-  BlockSet *reachable;
 } CFG;
 
 struct Block {
@@ -58,8 +52,6 @@ struct Block {
   Block *fallthrough;
   Block **pred;
   int npred;
-  BlockSet *dominators;
-  BlockSet *loop_members;  // Only loop headers have this set
   bool entry;  // Control can enter with unknown register values
   Registers in;
   bool reached;
@@ -1682,173 +1674,6 @@ static void build_predecessors(CFG *cfg)
   }
 }
 
-static BlockSet *new_set(int count)
-{
-  int nwords = (count + 63u) / 64;
-  BlockSet *set = calloc(1, sizeof(*set) + nwords * sizeof(*set->bits));
-  if (!set) {
-    perror("calloc");
-    exit(1);
-  }
-  set->nwords = nwords;
-  return set;
-}
-
-static bool contains_block(const BlockSet *set, const Block *block)
-{
-  return set->bits[block->index / 64] & (UINT64_C(1) << (block->index % 64));
-}
-
-static void add_block(BlockSet *set, Block *block)
-{
-  set->bits[block->index / 64] |= UINT64_C(1) << (block->index % 64);
-}
-
-static void intersect_set(BlockSet *set, const BlockSet *other)
-{
-  assert(set->nwords == other->nwords);
-  for (int i = 0; i < set->nwords; i++) {
-    set->bits[i] &= other->bits[i];
-  }
-}
-
-static void copy_set(BlockSet *dst, const BlockSet *src)
-{
-  assert(dst->nwords == src->nwords);
-  memcpy(dst->bits, src->bits, dst->nwords * sizeof(*dst->bits));
-}
-
-static bool equal_sets(const BlockSet *a, const BlockSet *b)
-{
-  assert(a->nwords == b->nwords);
-  return !memcmp(a->bits, b->bits, a->nwords * sizeof(*a->bits));
-}
-
-static BlockSet *find_reachable_blocks(const CFG *cfg)
-{
-  BlockSet *reachable = new_set(cfg->nblocks);
-  Block **work = calloc(cfg->nblocks, sizeof(*work));
-  if (!work) {
-    perror("calloc");
-    exit(1);
-  }
-
-  int n = 0;
-  for (int i = 0; i < cfg->nblocks; i++) {
-    Block *b = &cfg->blocks[i];
-    if (b->entry) {
-      add_block(reachable, b);
-      work[n++] = b;
-    }
-  }
-  while (n) {
-    Block *b = work[--n];
-    Block *next[] = {b->target, b->fallthrough};
-    for (int i = 0; i < 2; i++) {
-      if (next[i] && !contains_block(reachable, next[i])) {
-        add_block(reachable, next[i]);
-        work[n++] = next[i];
-      }
-    }
-  }
-  free(work);
-  return reachable;
-}
-
-static void analyze_dominators(CFG *cfg)
-{
-  const BlockSet *reachable = cfg->reachable;
-  for (int i = 0; i < cfg->nblocks; i++) {
-    Block *b = &cfg->blocks[i];
-    b->dominators = new_set(cfg->nblocks);
-    if (b->entry) {
-      add_block(b->dominators, b);
-    } else if (contains_block(reachable, b)) {
-      copy_set(b->dominators, reachable);
-    }
-  }
-
-  BlockSet *new_dominators = new_set(cfg->nblocks);
-  bool changed;
-  do {
-    changed = false;
-    for (int i = 0; i < cfg->nblocks; i++) {
-      Block *b = &cfg->blocks[i];
-      if (!contains_block(reachable, b) || b->entry) {
-        continue;
-      }
-      copy_set(new_dominators, reachable);
-      for (int j = 0; j < b->npred; j++) {
-        Block *pred = b->pred[j];
-        if (contains_block(reachable, pred)) {
-          intersect_set(new_dominators, pred->dominators);
-        }
-      }
-      add_block(new_dominators, b);
-      if (!equal_sets(new_dominators, b->dominators)) {
-        copy_set(b->dominators, new_dominators);
-        changed = true;
-      }
-    }
-  } while (changed);
-  free(new_dominators);
-}
-
-static bool is_loop_header(const Block *header)
-{
-  // An edge back to a dominator is a back edge.
-  for (int i = 0; i < header->npred; i++) {
-    if (contains_block(header->pred[i]->dominators, header)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-static void find_loops(CFG *cfg)
-{
-  Block **work = calloc(cfg->nblocks, sizeof(*work));
-  if (!work) {
-    perror("calloc");
-    exit(1);
-  }
-
-  for (int i = 0; i < cfg->nblocks; i++) {
-    Block *header = &cfg->blocks[i];
-    if (!is_loop_header(header)) {
-      continue;
-    }
-
-    // Walk backwards from the header through blocks it dominates.
-    BlockSet *members = new_set(cfg->nblocks);
-    header->loop_members = members;
-    int n = 0;
-    add_block(members, header);
-    work[n++] = header;
-    while (n) {
-      Block *block = work[--n];
-      for (int j = 0; j < block->npred; j++) {
-        Block *pred = block->pred[j];
-        if (!contains_block(pred->dominators, header) || contains_block(members, pred)) {
-          continue;
-        }
-        add_block(members, pred);
-        work[n++] = pred;
-      }
-    }
-  }
-  free(work);
-}
-
-static void dump_block_set(const CFG *cfg, const BlockSet *set)
-{
-  for (int i = 0; i < cfg->nblocks; i++) {
-    if (contains_block(set, &cfg->blocks[i])) {
-      printf(" B%d", i);
-    }
-  }
-}
-
 static void dump_cfg(const CFG *cfg)
 {
   for (int i = 0; i < cfg->nblocks; i++) {
@@ -1860,12 +1685,6 @@ static void dump_cfg(const CFG *cfg)
     printf("|pred");
     for (int j = 0; j < b->npred; j++) {
       printf(" B%d", b->pred[j]->index);
-    }
-    printf("|dom");
-    dump_block_set(cfg, b->dominators);
-    if (b->loop_members) {
-      printf("|loop");
-      dump_block_set(cfg, b->loop_members);
     }
     printf("\n");
   }
@@ -1963,10 +1782,7 @@ static void free_cfg(CFG *cfg)
       line->block = NULL;
     }
     free(b->pred);
-    free(b->dominators);
-    free(b->loop_members);
   }
-  free(cfg->reachable);
   free(cfg->blocks);
 }
 
@@ -2216,13 +2032,8 @@ int main(int argc, char **argv)
   resolve_labels(prog.head);
   if (show_cfg) {
     CFG cfg = build_cfg(prog.head);
-    if (cfg.nblocks > 0) {
-      build_predecessors(&cfg);
-      cfg.reachable = find_reachable_blocks(&cfg);
-      analyze_dominators(&cfg);
-      find_loops(&cfg);
-      dump_cfg(&cfg);
-    }
+    build_predecessors(&cfg);
+    dump_cfg(&cfg);
     free_cfg(&cfg);
   } else if (show_registers) {
     analyze_program(prog.head);
