@@ -1234,7 +1234,7 @@ static Opcode shorter_load(const Line *line, int value)
   return OP_NONE;
 }
 
-static bool try_imm_to_inh(Line *line)
+static void shorten_immediate(Line *line)
 {
   static const struct {
     Opcode op;
@@ -1256,12 +1256,12 @@ static bool try_imm_to_inh(Line *line)
     {OP_EORB, 255, OP_COMB, C},
   };
 
-  if (line->mode != IMMEDIATE || !strncmp(line->comment, ";@", 2)) {
-    return false;
+  if (line->mode != IMMEDIATE) {
+    return;
   }
   Immediate8 imm = parse_imm8(line->operand + 1);
   if (!imm.known) {
-    return false;
+    return;
   }
 
   Opcode op = OP_NONE;
@@ -1279,13 +1279,12 @@ static bool try_imm_to_inh(Line *line)
     op = shorter_load(line, imm.value);
   }
   if (op == OP_NONE) {
-    return false;
+    return;
   }
   line->op = op;
   line->mnemonic = instructions[op].name;
   line->operand = "";
   line->mode = INHERENT;
-  return true;
 }
 
 static bool remove_unused_labels(Program *prog)
@@ -2037,19 +2036,11 @@ static void shorten_instructions(Program *prog)
   if (!flag_liveness_limit) {
     return;
   }
-  Registers regs = {0};
-  Line *next;
-  for (Line *line = prog->head; line; line = next) {
-    next = line->next;
-    Flow flow = instructions[line->op].flow;
-    if (is_register_barrier(line) || line->op == OP_LABEL
-        || (flow != NORMAL && flow != BXX && flow != JXX)) {
-      regs = (Registers){0};
-      continue;
+  // Shortening preserves A and B, so Line.before remains valid for shorter_load().
+  for (Line *line = prog->head; line; line = line->next) {
+    if (!is_register_barrier(line)) {
+      shorten_immediate(line);
     }
-    line->before = regs;
-    try_imm_to_inh(line);
-    update_registers(&regs, line);
   }
 }
 
