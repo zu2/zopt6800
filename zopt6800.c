@@ -52,6 +52,7 @@ struct Block {
 struct Line {
   Block *block;
   Registers before;
+  int changes;  // Registers and memory that may change during execution
   Line *prev;
   Line *next;
   int lineno;
@@ -1382,19 +1383,17 @@ static void invalidate_locations(Register *reg, const Line *line)
   reg->nlocations = n;
 }
 
-static const Instruction *register_effects(const Line *line)
+static bool is_reload(const Line *line);
+
+static bool is_cpx_zero(const Line *line)
 {
-  static const Instruction cpx_zero = {.read = X, .write = NZV, .nz = X, .clear = V};
-  if (line->op == OP_CPX && !strcmp(line->operand, "#0")) {
-    return &cpx_zero;
-  }
-  return &instructions[line->op];
+  return line->op == OP_CPX && !strcmp(line->operand, "#0");
 }
 
 static void update_registers(Registers *regs, Line *line)
 {
   const Registers *before = &line->before;
-  const Instruction *ins = register_effects(line);
+  const Instruction *ins = &instructions[line->op];
   int writes = ins->write;
   regs->n_regs &= ~writes;
   regs->z_regs &= ~writes;
@@ -1428,6 +1427,13 @@ static void update_registers(Registers *regs, Line *line)
   }
 
   switch (line->op) {
+  case OP_CPX:
+    if (is_cpx_zero(line)) {
+      regs->n_regs = X;
+      regs->z_regs = X;
+      regs->clear_flags |= V;
+    }
+    break;
   case OP_TAB:
     regs->b = before->a;
     regs->ab_equal = true;
@@ -1507,6 +1513,27 @@ static void update_registers(Registers *regs, Line *line)
   default:
     break;
   }
+
+  int changes = writes;
+  if (is_reload(line)) {
+    changes &= ~(A | B | X);
+  }
+  if (before->ab_equal && (line->op == OP_TAB || line->op == OP_TBA)) {
+    changes &= ~(A | B);
+  }
+  if (line->op == OP_TXS && before->x_is_sp_plus_1) {
+    changes &= ~S;
+  }
+
+  changes &= ~(before->clear_flags & regs->clear_flags);
+  changes &= ~(before->set_flags & regs->set_flags);
+  if (before->n_regs & regs->n_regs & ~changes) {
+    changes &= ~N;
+  }
+  if (before->z_regs & regs->z_regs & ~changes) {
+    changes &= ~Z;
+  }
+  line->changes = changes;
 }
 
 static bool merge_register(Register *reg, const Register *src)
@@ -1560,6 +1587,7 @@ static Block *build_blocks(Line *head)
       block->first = line;
     }
     line->before = (Registers){0};
+    line->changes = ALL | MEM;
     line->block = tail;
     tail->last = line;
     if (line->op == OP_JMP && line->mode == INDEXED) {
@@ -1635,7 +1663,9 @@ static bool analyze_block(Block *block)
     Flow flow = instructions[line->op].flow;
     if (flow == CALL || flow == INTERRUPT) {
       regs = (Registers){0};
-    } else if (line->op != OP_LABEL) {
+    } else if (line->op == OP_LABEL) {
+      line->changes = 0;
+    } else {
       update_registers(&regs, line);
     }
   }
@@ -1709,10 +1739,16 @@ static bool is_reload(const Line *line)
 }
 
 // A known flag value must match the value written by this instruction.
-static int unchanged_flags(const Registers *regs, const Instruction *ins)
+static int unchanged_flags(const Line *line)
 {
+  const Registers *regs = &line->before;
+  const Instruction *ins = &instructions[line->op];
   int reg = ins->nz;
   int flags = (regs->clear_flags & ins->clear) | (regs->set_flags & ins->set);
+  if (is_cpx_zero(line)) {
+    reg = X;
+    flags |= regs->clear_flags & V;
+  }
   if (regs->n_regs & reg) {
     flags |= N;
   }
@@ -1734,20 +1770,20 @@ static bool remove_redundant_instructions(Program *prog)
     if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
       continue;
     }
-    const Instruction *ins = register_effects(line);
+    const Instruction *ins = &instructions[line->op];
     if (line->op == OP_TSTA || line->op == OP_TSTB) {
       if (!flag_liveness_limit) {
         continue;
       }
     } else if (line->op == OP_CPX) {
-      if (!ins->nz) {
+      if (!is_cpx_zero(line)) {
         continue;
       }
     } else if (!is_reload(line)) {
       continue;
     }
 
-    int unchanged = unchanged_flags(&line->before, ins) & ccr_valid;
+    int unchanged = unchanged_flags(line) & ccr_valid;
     int flags_to_check = (ins->write & CCR) & ~unchanged;
     if (flags_to_check) {
       int remaining = flag_liveness_limit;
