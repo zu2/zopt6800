@@ -1920,6 +1920,71 @@ static void shorten_instructions(Program *prog)
   }
 }
 
+// Moving TSX adds one byte to the displacement of a forward short branch.
+static bool can_skip_tsx(const Line *branch)
+{
+  if (!branch->before.x_is_sp_plus_1) {
+    return false;
+  }
+  if (branch->op == OP_JMP || instructions[branch->op].flow == JXX
+      || branch->block->index >= branch->target->block->index) {
+    return true;
+  }
+
+  int distance = 1;
+  for (const Line *p = branch->next; p != branch->target; p = p->next) {
+    if (is_register_barrier(p)) {
+      return false;
+    }
+    distance += instructions[p->op].size[p->mode];
+    if (distance > 127) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static Line *find_movable_tsx(const CFG *cfg)
+{
+  for (int i = 1; i < cfg->nblocks; i++) {
+    Block *b = &cfg->blocks[i];
+    Line *label = b->first;
+    if (b->entry || !b->reached || label->op != OP_LABEL || is_register_barrier(label)) {
+      continue;
+    }
+    if (cfg->blocks[i - 1].fallthrough != b || is_register_barrier(label->prev)) {
+      continue;
+    }
+    Line *tsx = label->next;
+    if (!tsx || tsx->op != OP_TSX || is_register_barrier(tsx) || tsx->before.x_is_sp_plus_1) {
+      continue;
+    }
+
+    bool movable = true;
+    for (int j = 0; j < b->npred; j++) {
+      Block *pred = b->pred[j];
+      if (pred->target == b && !can_skip_tsx(pred->last)) {
+        movable = false;
+        break;
+      }
+    }
+    if (movable) {
+      return tsx;
+    }
+  }
+  return NULL;
+}
+
+static void move_tsx_before_label(Program *prog, Line *tsx)
+{
+  Line *label = tsx->prev;
+  unlink_line(prog, tsx);
+  tsx->prev = label->prev;
+  tsx->next = label;
+  label->prev->next = tsx;
+  label->prev = tsx;
+}
+
 static void optimize(Program *prog)
 {
   and0_to_lda0(prog);
@@ -1930,7 +1995,16 @@ static void optimize(Program *prog)
     if (changed) {
       continue;
     }
-    analyze_program(prog->head);
+    CFG cfg = build_cfg(prog->head);
+    analyze_registers(&cfg);
+    build_predecessors(&cfg);
+    Line *tsx = find_movable_tsx(&cfg);
+    free_cfg(&cfg);
+    if (tsx) {
+      move_tsx_before_label(prog, tsx);
+      continue;
+    }
+
     if (remove_redundant_instructions(prog)) {
       continue;
     }

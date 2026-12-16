@@ -6,8 +6,8 @@ L2:
 	tsx
 	ldx	_p
 	bne	L2
-L3:
 	tsx
+L3:
 	inc	1,x
 	bne	L3
 L4:

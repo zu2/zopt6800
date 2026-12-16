@@ -6,12 +6,12 @@ L1:
 	ldab	0,x
 	beq	L2
 	ldx	_p
-L2:
 	tsx
+L2:
 	bne	L3
 	psha
-L3:
 	tsx
+L3:
 	jsr	_f
 	tsx
 	; keep this comment
