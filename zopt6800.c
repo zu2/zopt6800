@@ -59,6 +59,7 @@ struct Block {
   Block **pred;
   int npred;
   BlockSet *dominators;
+  BlockSet *loop_members;  // Only loop headers have this set
   bool entry;  // Control can enter with unknown register values
   Registers in;
   bool reached;
@@ -1793,6 +1794,61 @@ static void analyze_dominators(CFG *cfg)
   free(new_dominators);
 }
 
+static bool is_loop_header(const Block *header)
+{
+  // An edge back to a dominator is a back edge.
+  for (int i = 0; i < header->npred; i++) {
+    if (contains_block(header->pred[i]->dominators, header)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static void find_loops(CFG *cfg)
+{
+  Block **work = calloc(cfg->nblocks, sizeof(*work));
+  if (!work) {
+    perror("calloc");
+    exit(1);
+  }
+
+  for (int i = 0; i < cfg->nblocks; i++) {
+    Block *header = &cfg->blocks[i];
+    if (!is_loop_header(header)) {
+      continue;
+    }
+
+    // Walk backwards from the header through blocks it dominates.
+    BlockSet *members = new_set(cfg->nblocks);
+    header->loop_members = members;
+    int n = 0;
+    add_block(members, header);
+    work[n++] = header;
+    while (n) {
+      Block *block = work[--n];
+      for (int j = 0; j < block->npred; j++) {
+        Block *pred = block->pred[j];
+        if (!contains_block(pred->dominators, header) || contains_block(members, pred)) {
+          continue;
+        }
+        add_block(members, pred);
+        work[n++] = pred;
+      }
+    }
+  }
+  free(work);
+}
+
+static void dump_block_set(const CFG *cfg, const BlockSet *set)
+{
+  for (int i = 0; i < cfg->nblocks; i++) {
+    if (contains_block(set, &cfg->blocks[i])) {
+      printf(" B%d", i);
+    }
+  }
+}
+
 static void dump_cfg(const CFG *cfg)
 {
   for (int i = 0; i < cfg->nblocks; i++) {
@@ -1806,10 +1862,10 @@ static void dump_cfg(const CFG *cfg)
       printf(" B%d", b->pred[j]->index);
     }
     printf("|dom");
-    for (int j = 0; j < cfg->nblocks; j++) {
-      if (contains_block(b->dominators, &cfg->blocks[j])) {
-        printf(" B%d", j);
-      }
+    dump_block_set(cfg, b->dominators);
+    if (b->loop_members) {
+      printf("|loop");
+      dump_block_set(cfg, b->loop_members);
     }
     printf("\n");
   }
@@ -1908,6 +1964,7 @@ static void free_cfg(CFG *cfg)
     }
     free(b->pred);
     free(b->dominators);
+    free(b->loop_members);
   }
   free(cfg->reachable);
   free(cfg->blocks);
@@ -2163,6 +2220,7 @@ int main(int argc, char **argv)
       build_predecessors(&cfg);
       cfg.reachable = find_reachable_blocks(&cfg);
       analyze_dominators(&cfg);
+      find_loops(&cfg);
       dump_cfg(&cfg);
     }
     free_cfg(&cfg);
