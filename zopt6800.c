@@ -1738,60 +1738,55 @@ static bool is_reload(const Line *line)
   return reg->value_known && imm.known && reg->value == imm.value;
 }
 
-// A known flag value must match the value written by this instruction.
-static int unchanged_flags(const Line *line)
-{
-  const Registers *regs = &line->before;
-  const Instruction *ins = &instructions[line->op];
-  int reg = ins->nz;
-  int flags = (regs->clear_flags & ins->clear) | (regs->set_flags & ins->set);
-  if (is_cpx_zero(line)) {
-    reg = X;
-    flags |= regs->clear_flags & V;
-  }
-  if (regs->n_regs & reg) {
-    flags |= N;
-  }
-  if (regs->z_regs & reg) {
-    flags |= Z;
-  }
-  return flags;
-}
-
 static bool remove_redundant_instructions(Program *prog)
 {
   analyze_registers(prog->head);
 
   bool changed = false;
-  int ccr_valid = CCR;
+  int ccr_dirty = 0;
   Line *next;
   for (Line *line = prog->head; line; line = next) {
     next = line->next;
     if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
       continue;
     }
-    const Instruction *ins = &instructions[line->op];
-    if (line->op == OP_TSTA || line->op == OP_TSTB) {
+    if (line->changes & ~CCR) {
+      continue;
+    }
+    switch (line->op) {
+    case OP_TSTA:
+    case OP_TSTB:
       if (!flag_liveness_limit) {
         continue;
       }
-    } else if (line->op == OP_CPX) {
+      break;
+    case OP_CPX:
       if (!is_cpx_zero(line)) {
         continue;
       }
-    } else if (!is_reload(line)) {
+      break;
+    case OP_LDAA:
+    case OP_LDAB:
+    case OP_LDX:
+    case OP_CLRA:
+    case OP_CLRB:
+    case OP_TSX:
+    case OP_TXS:
+    case OP_TAB:
+    case OP_TBA:
+      break;
+    default:
       continue;
     }
 
-    int unchanged = unchanged_flags(line) & ccr_valid;
-    int flags_to_check = (ins->write & CCR) & ~unchanged;
+    int flags_to_check = line->changes | (instructions[line->op].write & ccr_dirty);
     if (flags_to_check) {
       int remaining = flag_liveness_limit;
       if (!registers_dead(next, flags_to_check, &remaining)) {
         continue;
       }
       // This removal can change the CCR at later instructions and loop entries.
-      ccr_valid &= ~flags_to_check;
+      ccr_dirty |= flags_to_check;
     }
     remove_instruction(prog, line);
     changed = true;

@@ -12,7 +12,6 @@ L2:
 	psha
 L3:
 	tsx
-	txs
 	jsr	_f
 	tsx
 	; keep this comment
