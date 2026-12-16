@@ -1727,7 +1727,7 @@ static bool remove_redundant_instructions(Program *prog)
   analyze_registers(prog->head);
 
   bool changed = false;
-  bool ccr_valid = true;
+  int ccr_valid = CCR;
   Line *next;
   for (Line *line = prog->head; line; line = next) {
     next = line->next;
@@ -1747,17 +1747,15 @@ static bool remove_redundant_instructions(Program *prog)
       continue;
     }
 
-    int flags = ins->write & CCR;
-    if (ccr_valid) {
-      flags &= ~unchanged_flags(&line->before, ins);
-    }
-    if (flags) {
+    int unchanged = unchanged_flags(&line->before, ins) & ccr_valid;
+    int flags_to_check = (ins->write & CCR) & ~unchanged;
+    if (flags_to_check) {
       int remaining = flag_liveness_limit;
-      if (!registers_dead(next, flags, &remaining)) {
+      if (!registers_dead(next, flags_to_check, &remaining)) {
         continue;
       }
       // This removal can change the CCR at later instructions and loop entries.
-      ccr_valid = false;
+      ccr_valid &= ~flags_to_check;
     }
     remove_instruction(prog, line);
     changed = true;
