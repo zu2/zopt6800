@@ -45,6 +45,7 @@ struct Block {
   Line *last;
   Block *target;
   Block *fallthrough;
+  bool entry;  // Control can enter with unknown register values
   Registers in;
   bool reached;
 };
@@ -1586,8 +1587,6 @@ static Block *build_blocks(Line *head)
       tail = block;
       block->first = line;
     }
-    line->before = (Registers){0};
-    line->changes = ALL | MEM;
     line->block = tail;
     tail->last = line;
     if (line->op == OP_JMP && line->mode == INDEXED) {
@@ -1600,7 +1599,7 @@ static Block *build_blocks(Line *head)
     Line *label = block->first;
     if (block == first || (label->op == OP_LABEL && (indirect || !label->branch_count
         || label->exported || label->has_other_refs || !is_resolvable_label(label)))) {
-      block->reached = true;
+      block->entry = true;
     }
 
     Line *last = block->last;
@@ -1608,13 +1607,13 @@ static Block *build_blocks(Line *head)
     if (last->target) {
       block->target = last->target->block;
       if (is_register_barrier(last)) {
-        block->target->reached = true;
+        block->target->entry = true;
       }
     }
     if (flow != JUMP && flow != RETURN) {
       block->fallthrough = block->next;
     } else if (block->next && block->next->first->op != OP_LABEL) {
-      block->next->reached = true;
+      block->next->entry = true;
     }
   }
   return first;
@@ -1680,9 +1679,17 @@ static bool analyze_block(Block *block)
   return changed;
 }
 
-static void analyze_registers(Line *head)
+static void analyze_registers(Block *first)
 {
-  Block *first = build_blocks(head);
+  for (Block *block = first; block; block = block->next) {
+    block->in = (Registers){0};
+    block->reached = block->entry;
+    for (Line *line = block->first; line != block->last->next; line = line->next) {
+      line->before = (Registers){0};
+      line->changes = ALL | MEM;
+    }
+  }
+
   bool changed;
   do {
     changed = false;
@@ -1692,6 +1699,12 @@ static void analyze_registers(Line *head)
       }
     }
   } while (changed);
+}
+
+static void analyze_program(Line *head)
+{
+  Block *first = build_blocks(head);
+  analyze_registers(first);
 
   for (Line *line = head; line; line = line->next) {
     line->block = NULL;
@@ -1740,8 +1753,6 @@ static bool is_reload(const Line *line)
 
 static bool remove_redundant_instructions(Program *prog)
 {
-  analyze_registers(prog->head);
-
   bool changed = false;
   int ccr_dirty = 0;
   Line *next;
@@ -1850,6 +1861,7 @@ static void optimize(Program *prog)
     if (changed) {
       continue;
     }
+    analyze_program(prog->head);
     if (remove_redundant_instructions(prog)) {
       continue;
     }
@@ -1945,7 +1957,7 @@ int main(int argc, char **argv)
   }
   resolve_labels(prog.head);
   if (show_registers) {
-    analyze_registers(prog.head);
+    analyze_program(prog.head);
     dump_register_state(prog.head);
   } else if (dump_only) {
     dump(prog.head);
