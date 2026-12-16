@@ -40,15 +40,25 @@ typedef struct {
 } Registers;
 
 typedef struct {
+  int nwords;
+  uint64_t bits[];
+} BlockSet;
+
+typedef struct {
   Block *blocks;
   int nblocks;
+  BlockSet *reachable;
 } CFG;
 
 struct Block {
+  int index;
   Line *first;
   Line *last;
   Block *target;
   Block *fallthrough;
+  Block **pred;
+  int npred;
+  BlockSet *dominators;
   bool entry;  // Control can enter with unknown register values
   Registers in;
   bool reached;
@@ -1643,6 +1653,165 @@ static CFG build_cfg(Line *head)
   return cfg;
 }
 
+static void add_predecessor(Block *block, Block *pred)
+{
+  Block **p = realloc(block->pred, (block->npred + 1) * sizeof(*p));
+  if (!p) {
+    perror("realloc");
+    exit(1);
+  }
+  block->pred = p;
+  block->pred[block->npred++] = pred;
+}
+
+static void build_predecessors(CFG *cfg)
+{
+  for (int i = 0; i < cfg->nblocks; i++) {
+    Block *b = &cfg->blocks[i];
+    b->index = i;
+    if (b->target) {
+      add_predecessor(b->target, b);
+    }
+    if (b->fallthrough && b->fallthrough != b->target) {
+      add_predecessor(b->fallthrough, b);
+    }
+  }
+}
+
+static BlockSet *new_set(int count)
+{
+  int nwords = (count + 63u) / 64;
+  BlockSet *set = calloc(1, sizeof(*set) + nwords * sizeof(*set->bits));
+  if (!set) {
+    perror("calloc");
+    exit(1);
+  }
+  set->nwords = nwords;
+  return set;
+}
+
+static bool contains_block(const BlockSet *set, const Block *block)
+{
+  return set->bits[block->index / 64] & (UINT64_C(1) << (block->index % 64));
+}
+
+static void add_block(BlockSet *set, Block *block)
+{
+  set->bits[block->index / 64] |= UINT64_C(1) << (block->index % 64);
+}
+
+static void intersect_set(BlockSet *set, const BlockSet *other)
+{
+  assert(set->nwords == other->nwords);
+  for (int i = 0; i < set->nwords; i++) {
+    set->bits[i] &= other->bits[i];
+  }
+}
+
+static void copy_set(BlockSet *dst, const BlockSet *src)
+{
+  assert(dst->nwords == src->nwords);
+  memcpy(dst->bits, src->bits, dst->nwords * sizeof(*dst->bits));
+}
+
+static bool equal_sets(const BlockSet *a, const BlockSet *b)
+{
+  assert(a->nwords == b->nwords);
+  return !memcmp(a->bits, b->bits, a->nwords * sizeof(*a->bits));
+}
+
+static BlockSet *find_reachable_blocks(const CFG *cfg)
+{
+  BlockSet *reachable = new_set(cfg->nblocks);
+  Block **work = calloc(cfg->nblocks, sizeof(*work));
+  if (!work) {
+    perror("calloc");
+    exit(1);
+  }
+
+  int n = 0;
+  for (int i = 0; i < cfg->nblocks; i++) {
+    Block *b = &cfg->blocks[i];
+    if (b->entry) {
+      add_block(reachable, b);
+      work[n++] = b;
+    }
+  }
+  while (n) {
+    Block *b = work[--n];
+    Block *next[] = {b->target, b->fallthrough};
+    for (int i = 0; i < 2; i++) {
+      if (next[i] && !contains_block(reachable, next[i])) {
+        add_block(reachable, next[i]);
+        work[n++] = next[i];
+      }
+    }
+  }
+  free(work);
+  return reachable;
+}
+
+static void analyze_dominators(CFG *cfg)
+{
+  const BlockSet *reachable = cfg->reachable;
+  for (int i = 0; i < cfg->nblocks; i++) {
+    Block *b = &cfg->blocks[i];
+    b->dominators = new_set(cfg->nblocks);
+    if (b->entry) {
+      add_block(b->dominators, b);
+    } else if (contains_block(reachable, b)) {
+      copy_set(b->dominators, reachable);
+    }
+  }
+
+  BlockSet *next = new_set(cfg->nblocks);
+  bool changed;
+  do {
+    changed = false;
+    for (int i = 0; i < cfg->nblocks; i++) {
+      Block *b = &cfg->blocks[i];
+      if (!contains_block(reachable, b) || b->entry) {
+        continue;
+      }
+      copy_set(next, reachable);
+      for (int j = 0; j < b->npred; j++) {
+        Block *pred = b->pred[j];
+        if (contains_block(reachable, pred)) {
+          intersect_set(next, pred->dominators);
+        }
+      }
+      add_block(next, b);
+      if (!equal_sets(next, b->dominators)) {
+        copy_set(b->dominators, next);
+        changed = true;
+      }
+    }
+  } while (changed);
+  free(next);
+}
+
+static void dump_cfg(const CFG *cfg)
+{
+  for (int i = 0; i < cfg->nblocks; i++) {
+    const Block *b = &cfg->blocks[i];
+    printf("B%d|line=%d", i, b->first->lineno);
+    if (b->entry) {
+      printf("|entry");
+    }
+    printf("|pred");
+    for (int j = 0; j < b->npred; j++) {
+      printf(" B%d", b->pred[j]->index);
+    }
+    printf("|dom");
+    for (int j = 0; j < cfg->nblocks; j++) {
+      if (contains_block(b->dominators, &cfg->blocks[j])) {
+        printf(" B%d", j);
+      }
+    }
+    printf("\n");
+  }
+}
+
 static bool merge_registers(Block *block, const Registers *src)
 {
   Registers *regs = &block->in;
@@ -1727,15 +1896,25 @@ static void analyze_registers(CFG *cfg)
   } while (changed);
 }
 
+static void free_cfg(CFG *cfg)
+{
+  for (int i = 0; i < cfg->nblocks; i++) {
+    Block *b = &cfg->blocks[i];
+    for (Line *line = b->first; line != b->last->next; line = line->next) {
+      line->block = NULL;
+    }
+    free(b->pred);
+    free(b->dominators);
+  }
+  free(cfg->reachable);
+  free(cfg->blocks);
+}
+
 static void analyze_program(Line *head)
 {
   CFG cfg = build_cfg(head);
   analyze_registers(&cfg);
-
-  for (Line *line = head; line; line = line->next) {
-    line->block = NULL;
-  }
-  free(cfg.blocks);
+  free_cfg(&cfg);
 }
 
 // Check the register value only. The caller checks the flags.
@@ -1923,7 +2102,7 @@ static void output(Line *line)
 
 static void usage(void)
 {
-  fprintf(stderr, "usage: zopt6800 [--dump | --dump-registers] [--rules file] [--flag-liveness-limit 0..%d]\n",
+  fprintf(stderr, "usage: zopt6800 [--dump | --dump-registers | --dump-cfg] [--rules file] [--flag-liveness-limit 0..%d]\n",
           MAX_FLAG_LIVENESS_LIMIT);
   exit(2);
 }
@@ -1932,6 +2111,7 @@ int main(int argc, char **argv)
 {
   static const struct option options[] = {
     {"rules", required_argument, NULL, 'r'},
+    {"dump-cfg", no_argument, NULL, 'C'},
     {"dump-registers", no_argument, NULL, 'R'},
     {"dump", no_argument, NULL, 'd'},
     {"flag-liveness-limit", required_argument, NULL, 'f'},
@@ -1941,11 +2121,15 @@ int main(int argc, char **argv)
   const char *rules_path = NULL;
   bool dump_only = false;
   bool show_registers = false;
+  bool show_cfg = false;
   int c;
   while ((c = getopt_long(argc, argv, "", options, NULL)) != -1) {
     switch (c) {
     case 'r':
       rules_path = optarg;
+      break;
+    case 'C':
+      show_cfg = true;
       break;
     case 'R':
       show_registers = true;
@@ -1966,7 +2150,7 @@ int main(int argc, char **argv)
       usage();
     }
   }
-  if (optind != argc || (show_registers && dump_only)) {
+  if (optind != argc || show_registers + dump_only + show_cfg > 1) {
     usage();
   }
 
@@ -1978,7 +2162,16 @@ int main(int argc, char **argv)
     apply_rules(&prog, read_rules(rules_path));
   }
   resolve_labels(prog.head);
-  if (show_registers) {
+  if (show_cfg) {
+    CFG cfg = build_cfg(prog.head);
+    if (cfg.nblocks > 0) {
+      build_predecessors(&cfg);
+      cfg.reachable = find_reachable_blocks(&cfg);
+      analyze_dominators(&cfg);
+      dump_cfg(&cfg);
+    }
+    free_cfg(&cfg);
+  } else if (show_registers) {
     analyze_program(prog.head);
     dump_register_state(prog.head);
   } else if (dump_only) {
