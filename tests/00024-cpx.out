@@ -3,13 +3,9 @@
 	stx	ptr	; save
 	; check
 	; comment
-	cpx	#0
 	tpa
-	ldx	ptr
 
-	cpx	#0
 	tpa
-	ldx	ptr
 L1:
 	ldx	ptr
 	.byte	0

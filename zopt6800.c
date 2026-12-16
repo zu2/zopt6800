@@ -1533,7 +1533,7 @@ static bool merge_register(Register *reg, const Register *src)
 
 static bool is_register_barrier(const Line *line)
 {
-  return line->locked || line->unsupported || line->op == OP_NONE
+  return line->locked || line->unsupported
       || instructions[line->op].flow == DIRECTIVE || !strncmp(line->comment, ";@", 2);
 }
 
@@ -1798,8 +1798,7 @@ static void shorten_instructions(Program *prog)
   for (Line *line = prog->head; line; line = next) {
     next = line->next;
     Flow flow = instructions[line->op].flow;
-    if (line->locked || line->unsupported || line->op == OP_LABEL || line->op == OP_NONE
-        || !strncmp(line->comment, ";@", 2)
+    if (is_register_barrier(line) || line->op == OP_LABEL
         || (flow != NORMAL && flow != BXX && flow != JXX)) {
       regs = (Registers){0};
       continue;

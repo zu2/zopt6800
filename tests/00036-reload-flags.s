@@ -7,6 +7,7 @@
 L1:
 	clra
 
+	.code
 	stab buf
 	sev
 	ldab buf
@@ -15,6 +16,7 @@ L1:
 L2:
 	clrb
 
+	.code
 	stab buf
 	inx
 	ldab buf
@@ -26,11 +28,13 @@ L3:
 L4:
 	clra
 
+	.code
 	stab buf
 	inx
 	ldab buf
 	adca #0
 
+	.code
 	ldab buf
 	bitb #1
 	ldaa other
