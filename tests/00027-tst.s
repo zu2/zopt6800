@@ -13,7 +13,7 @@ L2:     lsra
         tstb
         bne L3
         rolb
-L3:     clra
+L3:     sec
         ldaa value
         tsta
         jsr func

@@ -963,28 +963,6 @@ static bool resolve_jump_chains(Program *prog)
   return changed;
 }
 
-static bool try_remove_cpx_zero(Program *prog, Line *line)
-{
-  // On the MC6800, LDX and STX set N, Z and V just like CPX #0.
-  if (line->op != OP_LDX && line->op != OP_STX) {
-    return false;
-  }
-
-  Line *p = line->next;
-  if (!p || p->locked || p->unsupported) {
-    return false;
-  }
-  if (p->op != OP_CPX || strcmp(p->operand, "#0")) {
-    return false;
-  }
-  if (!strncmp(p->comment, ";@", 2)) {
-    return false;
-  }
-
-  remove_instruction(prog, p);
-  return true;
-}
-
 static bool try_invert_branch(Program *prog, Line *line)
 {
   const Instruction *ins = &instructions[line->op];
@@ -1081,37 +1059,6 @@ static bool registers_dead(Line *line, int regs, int *remaining)
     line = line->next;
   }
   return false;
-}
-
-static bool try_remove_tst(Program *prog, Line *line)
-{
-  Line *p = line->next;
-  if (!p || p->locked || p->unsupported) {
-    return false;
-  }
-
-  // These instructions set N, Z and V like TST, but leave C unchanged.
-  Opcode op = line->op;
-  if (p->op == OP_TSTA) {
-    if (op != OP_LDAA && op != OP_STAA && op != OP_ANDA
-        && op != OP_ORAA && op != OP_EORA) {
-      return false;
-    }
-  } else if (p->op == OP_TSTB) {
-    if (op != OP_LDAB && op != OP_STAB && op != OP_ANDB
-        && op != OP_ORAB && op != OP_EORB) {
-      return false;
-    }
-  } else {
-    return false;
-  }
-
-  int remaining = flag_liveness_limit;
-  if (!strncmp(p->comment, ";@", 2) || !registers_dead(p->next, C, &remaining)) {
-    return false;
-  }
-  remove_instruction(prog, p);
-  return true;
 }
 
 // Compare decimal X offsets or offsets from the same symbol.
@@ -1368,27 +1315,6 @@ static bool simplify_branches(Program *prog)
   return changed;
 }
 
-// Each try_ function returns true only after a change.
-// It may remove line or a later instruction, but must leave line->prev in place.
-static bool peephole(Program *prog)
-{
-  bool changed = false;
-  Line *line = prog->head;
-  while (line) {
-    if (!line->locked && !line->unsupported) {
-      Line *prev = line->prev;
-      if (try_remove_cpx_zero(prog, line)
-          || (flag_liveness_limit && try_remove_tst(prog, line))) {
-        line = prev ? prev->next : prog->head;
-        changed = true;
-        continue;
-      }
-    }
-    line = line->next;
-  }
-  return changed;
-}
-
 static bool remove_dead_writes(Program *prog)
 {
   bool changed = false;
@@ -1456,10 +1382,19 @@ static void invalidate_locations(Register *reg, const Line *line)
   reg->nlocations = n;
 }
 
+static const Instruction *register_effects(const Line *line)
+{
+  static const Instruction cpx_zero = {.read = X, .write = NZV, .nz = X, .clear = V};
+  if (line->op == OP_CPX && !strcmp(line->operand, "#0")) {
+    return &cpx_zero;
+  }
+  return &instructions[line->op];
+}
+
 static void update_registers(Registers *regs, Line *line)
 {
   const Registers *before = &line->before;
-  const Instruction *ins = &instructions[line->op];
+  const Instruction *ins = register_effects(line);
   int writes = ins->write;
   regs->n_regs &= ~writes;
   regs->z_regs &= ~writes;
@@ -1774,10 +1709,8 @@ static bool is_reload(const Line *line)
 }
 
 // A known flag value must match the value written by this instruction.
-static int unchanged_flags(const Line *line)
+static int unchanged_flags(const Registers *regs, const Instruction *ins)
 {
-  const Registers *regs = &line->before;
-  const Instruction *ins = &instructions[line->op];
   int reg = ins->nz;
   int flags = (regs->clear_flags & ins->clear) | (regs->set_flags & ins->set);
   if (regs->n_regs & reg) {
@@ -1789,7 +1722,7 @@ static int unchanged_flags(const Line *line)
   return flags;
 }
 
-static bool remove_redundant_loads(Program *prog)
+static bool remove_redundant_instructions(Program *prog)
 {
   analyze_registers(prog->head);
 
@@ -1798,13 +1731,25 @@ static bool remove_redundant_loads(Program *prog)
   Line *next;
   for (Line *line = prog->head; line; line = next) {
     next = line->next;
-    if (is_register_barrier(line) || strpbrk(line->operand, ".*") || !is_reload(line)) {
+    if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
+      continue;
+    }
+    const Instruction *ins = register_effects(line);
+    if (line->op == OP_TSTA || line->op == OP_TSTB) {
+      if (!flag_liveness_limit) {
+        continue;
+      }
+    } else if (line->op == OP_CPX) {
+      if (!ins->nz) {
+        continue;
+      }
+    } else if (!is_reload(line)) {
       continue;
     }
 
-    int flags = instructions[line->op].write & CCR;
+    int flags = ins->write & CCR;
     if (ccr_valid) {
-      flags &= ~unchanged_flags(line);
+      flags &= ~unchanged_flags(&line->before, ins);
     }
     if (flags) {
       int remaining = flag_liveness_limit;
@@ -1874,11 +1819,10 @@ static void optimize(Program *prog)
   for (;;) {
     bool changed = simplify_branches(prog);
     changed |= remove_unused_labels(prog);
-    changed |= peephole(prog);
     if (changed) {
       continue;
     }
-    if (remove_redundant_loads(prog)) {
+    if (remove_redundant_instructions(prog)) {
       continue;
     }
     if (flag_liveness_limit && remove_dead_writes(prog)) {

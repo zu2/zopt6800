@@ -29,6 +29,16 @@ check 0 --flag-liveness-limit 4
 check 0 --flag-liveness-limit=128
 check 1 --dump --flag-liveness-limit=128
 
+printf 'ldab value\nclc\ntstb\nadca #0\n' > "$tmp/in"
+check 1 --flag-liveness-limit 0
+check 0 --flag-liveness-limit 1
+
+opcode=cpx
+printf 'ldx ptr\ntsx\ncpx #0\ntpa\n' > "$tmp/in"
+check 1 --flag-liveness-limit 0
+printf 'ldx ptr\nins\ncpx #0\ntpa\n' > "$tmp/in"
+check 0 --flag-liveness-limit 0
+
 # INX changes Z. NOP and CLRA must both fit in the search limit.
 opcode=ldab
 printf 'stab buf\ninx\nldab buf\nnop\nclra\n' > "$tmp/in"

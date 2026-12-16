@@ -16,6 +16,7 @@ L2:
 	bne	L3
 	rolb
 L3:
+	sec
 	ldaa	value
 	tsta
 	jsr	func
