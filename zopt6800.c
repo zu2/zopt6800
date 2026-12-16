@@ -39,8 +39,12 @@ typedef struct {
   int set_flags;    // Flags known to be set
 } Registers;
 
+typedef struct {
+  Block *blocks;
+  int nblocks;
+} CFG;
+
 struct Block {
-  Block *next;
   Line *first;
   Line *last;
   Block *target;
@@ -1565,58 +1569,78 @@ static bool is_register_barrier(const Line *line)
       || instructions[line->op].flow == DIRECTIVE || !strncmp(line->comment, ";@", 2);
 }
 
-static Block *build_blocks(Line *head)
+static bool starts_block(const Line *line)
 {
-  Block *first = NULL;
-  Block *tail = NULL;
-  bool indirect = false;
+  return !line->prev || line->op == OP_LABEL
+      || instructions[line->prev->op].flow != NORMAL || is_register_barrier(line->prev);
+}
 
-  for (Line *line = head; line; line = line->next) {
-    if (!tail || line->op == OP_LABEL || instructions[line->prev->op].flow != NORMAL
-        || is_register_barrier(line->prev)) {
-      Block *block = calloc(1, sizeof(Block));
-      if (!block) {
-        perror("calloc");
-        exit(1);
-      }
-      if (tail) {
-        tail->next = block;
-      } else {
-        first = block;
-      }
-      tail = block;
-      block->first = line;
-    }
-    line->block = tail;
-    tail->last = line;
-    if (line->op == OP_JMP && line->mode == INDEXED) {
-      indirect = true;
-    }
-  }
-
-  for (Block *block = first; block; block = block->next) {
-    // Start independent code sequences with no known register values.
-    Line *label = block->first;
-    if (block == first || (label->op == OP_LABEL && (indirect || !label->branch_count
-        || label->exported || label->has_other_refs || !is_resolvable_label(label)))) {
-      block->entry = true;
-    }
-
+static void connect_blocks(CFG *cfg)
+{
+  for (int i = 0; i < cfg->nblocks; i++) {
+    Block *block = &cfg->blocks[i];
     Line *last = block->last;
-    Flow flow = instructions[last->op].flow;
     if (last->target) {
       block->target = last->target->block;
       if (is_register_barrier(last)) {
         block->target->entry = true;
       }
     }
+
+    if (!last->next) {
+      continue;
+    }
+    Block *next = last->next->block;
+    Flow flow = instructions[last->op].flow;
     if (flow != JUMP && flow != RETURN) {
-      block->fallthrough = block->next;
-    } else if (block->next && block->next->first->op != OP_LABEL) {
-      block->next->entry = true;
+      block->fallthrough = next;
+    } else if (next->first->op != OP_LABEL) {
+      next->entry = true;
     }
   }
-  return first;
+}
+
+static CFG build_cfg(Line *head)
+{
+  CFG cfg = {0};
+  if (!head) {
+    return cfg;
+  }
+
+  bool has_indirect_jump = false;
+  for (Line *line = head; line; line = line->next) {
+    if (starts_block(line)) {
+      cfg.nblocks++;
+    }
+    if (line->op == OP_JMP && line->mode == INDEXED) {
+      has_indirect_jump = true;
+    }
+  }
+
+  cfg.blocks = calloc(cfg.nblocks, sizeof(Block));
+  if (!cfg.blocks) {
+    perror("calloc");
+    exit(1);
+  }
+
+  cfg.blocks[0].entry = true;
+  int n = 0;
+  Block *block = NULL;
+  for (Line *line = head; line; line = line->next) {
+    if (starts_block(line)) {
+      block = &cfg.blocks[n++];
+      block->first = line;
+    }
+    if (line->op == OP_LABEL && (has_indirect_jump || !line->branch_count
+        || line->exported || line->has_other_refs || !is_resolvable_label(line))) {
+      block->entry = true;
+    }
+    line->block = block;
+    block->last = line;
+  }
+
+  connect_blocks(&cfg);
+  return cfg;
 }
 
 static bool merge_registers(Block *block, const Registers *src)
@@ -1679,9 +1703,10 @@ static bool analyze_block(Block *block)
   return changed;
 }
 
-static void analyze_registers(Block *first)
+static void analyze_registers(CFG *cfg)
 {
-  for (Block *block = first; block; block = block->next) {
+  for (int i = 0; i < cfg->nblocks; i++) {
+    Block *block = &cfg->blocks[i];
     block->in = (Registers){0};
     block->reached = block->entry;
     for (Line *line = block->first; line != block->last->next; line = line->next) {
@@ -1693,7 +1718,8 @@ static void analyze_registers(Block *first)
   bool changed;
   do {
     changed = false;
-    for (Block *block = first; block; block = block->next) {
+    for (int i = 0; i < cfg->nblocks; i++) {
+      Block *block = &cfg->blocks[i];
       if (block->reached) {
         changed |= analyze_block(block);
       }
@@ -1703,17 +1729,13 @@ static void analyze_registers(Block *first)
 
 static void analyze_program(Line *head)
 {
-  Block *first = build_blocks(head);
-  analyze_registers(first);
+  CFG cfg = build_cfg(head);
+  analyze_registers(&cfg);
 
   for (Line *line = head; line; line = line->next) {
     line->block = NULL;
   }
-  while (first) {
-    Block *next = first->next;
-    free(first);
-    first = next;
-  }
+  free(cfg.blocks);
 }
 
 // Check the register value only. The caller checks the flags.
