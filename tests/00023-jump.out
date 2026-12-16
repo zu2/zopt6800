@@ -19,12 +19,12 @@ A:
 End:
 	rts
 Back:
-	jmp	End
+	bra	End
 Entry:
 	jmp	Loop
 	.byte	0
 Loop:
-	jmp	Loop
+	bra	Loop
 X1:
 	jmp	X2
 	.byte	0

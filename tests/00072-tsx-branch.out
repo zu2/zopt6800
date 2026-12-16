@@ -6,7 +6,7 @@ L1:
 	jeq	L2
 	tsx
 	inc	1,x
-	jmp	L1
+	bra	L1
 L2:
 	tsx
 	beq	L3

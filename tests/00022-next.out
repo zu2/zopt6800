@@ -8,7 +8,7 @@ Test:
 	beq	L4
 	.byte	0
 L4:
-	jmp	L4
+	bra	L4
 Next:
 	bra	L5
 	;@opt off

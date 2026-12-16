@@ -1920,7 +1920,47 @@ static void shorten_instructions(Program *prog)
   }
 }
 
-// Moving TSX adds one byte to the displacement of a forward short branch.
+// Count [first, end) using the maximum size of each Jxx.
+static bool fits_in_bytes(const Line *first, const Line *end, int limit)
+{
+  for (const Line *p = first; p != end; p = p->next) {
+    if (!p || is_register_barrier(p)) {
+      return false;
+    }
+    if (p->op == OP_NONE || p->op == OP_LABEL) {
+      continue;
+    }
+    int size = instructions[p->op].size[p->mode];
+    if (!size || size > limit) {
+      return false;
+    }
+    limit -= size;
+  }
+  return true;
+}
+
+static void shorten_jumps(Program *prog)
+{
+  bool changed;
+  do {
+    changed = false;
+    for (Line *line = prog->head; line; line = line->next) {
+      if (line->op != OP_JMP || line->mode != EXTENDED || !line->target
+          || is_register_barrier(line) || is_register_barrier(line->target)) {
+        continue;
+      }
+      // A backward displacement includes the two bytes of BRA itself.
+      if (fits_in_bytes(line->next, line->target, 127)
+          || fits_in_bytes(line->target, line, 126)) {
+        line->op = OP_BRA;
+        line->mnemonic = instructions[OP_BRA].name;
+        line->mode = RELATIVE;
+        changed = true;
+      }
+    }
+  } while (changed);
+}
+
 static bool can_skip_tsx(const Line *branch)
 {
   if (!branch->before.x_is_sp_plus_1) {
@@ -1931,17 +1971,8 @@ static bool can_skip_tsx(const Line *branch)
     return true;
   }
 
-  int distance = 1;
-  for (const Line *p = branch->next; p != branch->target; p = p->next) {
-    if (is_register_barrier(p)) {
-      return false;
-    }
-    distance += instructions[p->op].size[p->mode];
-    if (distance > 127) {
-      return false;
-    }
-  }
-  return true;
+  // Moving TSX adds one byte to the forward displacement.
+  return fits_in_bytes(branch->next, branch->target, 126);
 }
 
 static Line *find_movable_tsx(const CFG *cfg)
@@ -2014,6 +2045,7 @@ static void optimize(Program *prog)
     break;
   }
   shorten_instructions(prog);
+  shorten_jumps(prog);
 }
 
 static void output(Line *line)

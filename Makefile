@@ -6,6 +6,7 @@ zopt6800: zopt6800.c instruction.c instruction.h
 
 test: zopt6800
 	sh tests/flag-limit.sh ./zopt6800
+	sh tests/jump-range.sh ./zopt6800
 	sh tests/check.sh ./zopt6800
 
 test-fail-fast: zopt6800
