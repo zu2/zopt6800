@@ -1638,8 +1638,10 @@ static CFG build_cfg(Line *head)
   Block *block = NULL;
   for (Line *line = head; line; line = line->next) {
     if (starts_block(line)) {
-      block = &cfg.blocks[n++];
+      block = &cfg.blocks[n];
+      block->index = n;
       block->first = line;
+      n++;
     }
     if (line->op == OP_LABEL && (has_indirect_jump || !line->branch_count
         || line->exported || line->has_other_refs || !is_resolvable_label(line))) {
@@ -1668,7 +1670,6 @@ static void build_predecessors(CFG *cfg)
 {
   for (int i = 0; i < cfg->nblocks; i++) {
     Block *b = &cfg->blocks[i];
-    b->index = i;
     if (b->target) {
       add_predecessor(b->target, b);
     }
