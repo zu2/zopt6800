@@ -673,7 +673,7 @@ static int compare_labels(const void *a, const void *b)
   return strcmp((*left)->label, (*right)->label);
 }
 
-static int compare_name(const void *name, const void *entry)
+static int compare_label_name(const void *name, const void *entry)
 {
   Line *const *label = entry;
 
@@ -735,7 +735,7 @@ static void mark_references(Line *line, Line **labels, size_t count)
     }
     char saved = *end;
     *end = '\0';
-    Line **found = bsearch(p, labels, count, sizeof(*labels), compare_name);
+    Line **found = bsearch(p, labels, count, sizeof(*labels), compare_label_name);
     *end = saved;
     if (found) {
       if (p == line->operand && !*end && !line->unsupported) {
@@ -790,7 +790,7 @@ static void resolve_labels(Line *head)
   free(labels);
 }
 
-static void dump_registers(int mask)
+static void dump_register_mask(int mask)
 {
   const char *names = "ABSXHNZVCI";
   const int bits[] = {A, B, S, X, H, N, Z, V, C, I};
@@ -826,9 +826,9 @@ static void dump(Line *line)
         printf("/%d", ins->cycles[mode] + instructions[OP_JMP].cycles[EXTENDED]);
       }
       putchar('|');
-      dump_registers(registers_read(line));
+      dump_register_mask(registers_read(line));
       putchar('|');
-      dump_registers(ins->write);
+      dump_register_mask(ins->write);
       printf("|%s", flows[ins->flow]);
       if (ins->inverse) {
         printf("|%s", instructions[ins->inverse].name);
@@ -1078,18 +1078,18 @@ static bool registers_dead(Line *line, int regs, int *remaining)
 }
 
 // Compare decimal X offsets or offsets from the same symbol.
-static int operand_offset(const Line *line, size_t *base)
+static int parse_operand_offset(const Line *line, size_t *base_len)
 {
   char *p = line->operand;
   if (line->mode == INDEXED) {
-    *base = 0;
+    *base_len = 0;
   } else {
     char *name = p + (*p == '@');
     p = skip_symbol(name);
     if (p == name) {
       return -1;
     }
-    *base = p - line->operand;
+    *base_len = p - line->operand;
     if (!*p) {
       return 0;
     }
@@ -1109,25 +1109,27 @@ static int operand_offset(const Line *line, size_t *base)
   return offset;
 }
 
-static bool may_overlap(const Line *store, const Line *load)
+static bool may_overlap(const Line *store, const Line *loc)
 {
-  size_t a, b;
-  int dst = operand_offset(store, &a);
-  int src = operand_offset(load, &b);
-  if (dst < 0 || src < 0) {
+  size_t store_base_len, loc_base_len;
+  int store_offset = parse_operand_offset(store, &store_base_len);
+  int loc_offset = parse_operand_offset(loc, &loc_base_len);
+  if (store_offset < 0 || loc_offset < 0) {
     return true;
   }
-  if (a != b || strncmp(store->operand, load->operand, a)) {
-    if (!noalias_prefix || !a || !b) {
+  if (store_base_len != loc_base_len
+      || strncmp(store->operand, loc->operand, store_base_len)) {
+    if (!noalias_prefix || !store_base_len || !loc_base_len) {
       return true;
     }
     size_t len = strlen(noalias_prefix);
     return strncmp(store->operand, noalias_prefix, len)
-        || strncmp(load->operand, noalias_prefix, len);
+        || strncmp(loc->operand, noalias_prefix, len);
   }
-  int width = (store->op == OP_STX || store->op == OP_STS) ? 2 : 1;
-  int size = (load->op == OP_LDX || load->op == OP_STX) ? 2 : 1;
-  return dst < src + size && src < dst + width;
+  int store_size = (store->op == OP_STX || store->op == OP_STS) ? 2 : 1;
+  int loc_size = (loc->op == OP_LDX || loc->op == OP_STX) ? 2 : 1;
+  return store_offset < loc_offset + loc_size
+      && loc_offset < store_offset + store_size;
 }
 
 typedef struct {
@@ -1176,7 +1178,7 @@ static Immediate8 parse_imm8(const char *p)
   return (Immediate8){true, (uint8_t)value};
 }
 
-static void normalize(Program *prog)
+static void and0_to_lda0(Program *prog)
 {
   for (Line *line = prog->head; line; line = line->next) {
     if (line->locked || line->unsupported || line->mode != IMMEDIATE) {
@@ -1372,8 +1374,9 @@ static bool has_location(const Register *reg, const Line *line)
 
 static void add_location(Register *reg, const Line *line)
 {
-  size_t base;
-  if (reg->nlocations == MAX_LOCATIONS || operand_offset(line, &base) < 0
+  size_t base_len;
+  if (reg->nlocations == MAX_LOCATIONS
+      || parse_operand_offset(line, &base_len) < 0
       || has_location(reg, line)) {
     return;
   }
@@ -1764,7 +1767,7 @@ static void analyze_dominators(CFG *cfg)
     }
   }
 
-  BlockSet *next = new_set(cfg->nblocks);
+  BlockSet *new_dominators = new_set(cfg->nblocks);
   bool changed;
   do {
     changed = false;
@@ -1773,21 +1776,21 @@ static void analyze_dominators(CFG *cfg)
       if (!contains_block(reachable, b) || b->entry) {
         continue;
       }
-      copy_set(next, reachable);
+      copy_set(new_dominators, reachable);
       for (int j = 0; j < b->npred; j++) {
         Block *pred = b->pred[j];
         if (contains_block(reachable, pred)) {
-          intersect_set(next, pred->dominators);
+          intersect_set(new_dominators, pred->dominators);
         }
       }
-      add_block(next, b);
-      if (!equal_sets(next, b->dominators)) {
-        copy_set(b->dominators, next);
+      add_block(new_dominators, b);
+      if (!equal_sets(new_dominators, b->dominators)) {
+        copy_set(b->dominators, new_dominators);
         changed = true;
       }
     }
   } while (changed);
-  free(next);
+  free(new_dominators);
 }
 
 static void dump_cfg(const CFG *cfg)
@@ -2046,7 +2049,7 @@ static void shorten_instructions(Program *prog)
 
 static void optimize(Program *prog)
 {
-  normalize(prog);
+  and0_to_lda0(prog);
 
   for (;;) {
     bool changed = simplify_branches(prog);
