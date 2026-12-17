@@ -4,9 +4,8 @@
 	stab	buf
 L1:
 	ldab	5,x
-	cmpb	#48
+	subb	#48
 	bcs	L2
-	subb	#<48
 	stab	5,x
 L2:
 	ldaa	value

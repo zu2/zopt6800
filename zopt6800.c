@@ -1303,6 +1303,51 @@ static bool remove_unused_labels(Program *prog)
   return changed;
 }
 
+static bool try_merge_compare(Program *prog, Line *branch)
+{
+  Flow flow = instructions[branch->op].flow;
+  if ((flow != BXX && flow != JXX) || !branch->target) {
+    return false;
+  }
+
+  Line *cmp = branch->prev;
+  Line *op = branch->next;
+  if (!cmp || !op || cmp->locked || op->locked || cmp->unsupported || op->unsupported) {
+    return false;
+  }
+  if (cmp->mode != IMMEDIATE || op->mode != IMMEDIATE) {
+    return false;
+  }
+  if (!strncmp(cmp->comment, ";@", 2) || !strncmp(branch->comment, ";@", 2)
+      || !strncmp(op->comment, ";@", 2)) {
+    return false;
+  }
+
+  if (!((cmp->op == OP_CMPA && op->op == OP_SUBA)
+        || (cmp->op == OP_CMPB && op->op == OP_SUBB)
+        || (cmp->op == OP_BITA && op->op == OP_ANDA)
+        || (cmp->op == OP_BITB && op->op == OP_ANDB))) {
+    return false;
+  }
+
+  Immediate8 cmp_imm = parse_imm8(cmp->operand + 1);
+  Immediate8 op_imm = parse_imm8(op->operand + 1);
+  if (!cmp_imm.known || !op_imm.known || cmp_imm.value != op_imm.value) {
+    return false;
+  }
+
+  // Only the taken path loses the old accumulator value.
+  int remaining = flag_liveness_limit;
+  if (!registers_dead(branch->target, instructions[cmp->op].read, &remaining)) {
+    return false;
+  }
+
+  cmp->op = op->op;
+  cmp->mnemonic = op->mnemonic;
+  remove_instruction(prog, op);
+  return true;
+}
+
 static bool simplify_branches(Program *prog)
 {
   bool changed = remove_branches_to_next(prog);
@@ -1314,6 +1359,9 @@ static bool simplify_branches(Program *prog)
   for (Line *line = prog->head; line; line = line->next) {
     if (line->locked || line->unsupported) {
       continue;
+    }
+    if (try_merge_compare(prog, line)) {
+      changed = true;
     }
     if (try_invert_branch(prog, line)) {
       changed = true;
