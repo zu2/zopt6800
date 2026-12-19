@@ -1,0 +1,43 @@
+	tsx
+	ldaa	3,x
+	ldab	7,x
+	cba
+	rts
+
+	.code
+	ldab	_a
+	ldaa	#5
+	rts
+
+	.code
+	tba
+	ldab	@tmp
+	rts
+
+	.code
+	tab
+	ldaa	_a
+	rts
+
+	.code
+	tsx
+	ldab	2,x
+	ldaa	1,x
+	bne	L1
+	inx
+L1:
+	clc
+	rts
+
+	.code
+	ldaa	#5
+	ldab	_a
+	tstb
+	adca	#1
+	rts
+
+	.code
+	pshb
+	ldab	0,x
+	pula
+	rts

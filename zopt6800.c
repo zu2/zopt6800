@@ -2192,6 +2192,58 @@ static void move_tsx_before_label(Program *prog, Line *tsx)
   label->prev = tsx;
 }
 
+static bool remove_stack_transfer(Program *prog)
+{
+  for (Line *push = prog->head; push; push = push->next) {
+    if (push->op != OP_PSHB && push->op != OP_PSHA) {
+      continue;
+    }
+    bool from_b = push->op == OP_PSHB;
+    Opcode src = from_b ? OP_LDAB : OP_LDAA;
+    Line *load = push->next;
+    if (!load || load->op != src) {
+      continue;
+    }
+    Line *pull = load->next;
+    if (!pull || pull->op != (from_b ? OP_PULA : OP_PULB)) {
+      continue;
+    }
+    if (is_register_barrier(push) || is_register_barrier(load) || is_register_barrier(pull)
+        || strpbrk(load->operand, ".*")) {
+      continue;
+    }
+    // With X = SP + 1 before the push, the saved byte is at X - 1.
+    if (load->mode == INDEXED && !push->before.x_is_sp_plus_1) {
+      continue;
+    }
+
+    Line *dst = push->prev;
+    if (dst && dst->op == src && !is_register_barrier(dst)
+        && !strpbrk(dst->operand, ".*")) {
+      Line *next = pull->next;
+      // Load the tested register last. Leave carry handling to TSTA/TSTB.
+      if (next && next->op == (from_b ? OP_TSTA : OP_TSTB) && !is_register_barrier(next)) {
+        char *operand = dst->operand;
+        AddrMode mode = dst->mode;
+        dst->operand = load->operand;
+        dst->mode = load->mode;
+        load->operand = operand;
+        load->mode = mode;
+        dst = load;
+      }
+      dst->op = from_b ? OP_LDAA : OP_LDAB;
+      dst->mnemonic = instructions[dst->op].name;
+      remove_instruction(prog, push);
+    } else {
+      push->op = from_b ? OP_TBA : OP_TAB;
+      push->mnemonic = instructions[push->op].name;
+    }
+    remove_instruction(prog, pull);
+    return true;
+  }
+  return false;
+}
+
 static bool same_byte(const Line *src, const Line *load)
 {
   const Registers *regs = &load->before;
@@ -2283,6 +2335,9 @@ static void optimize(Program *prog)
     }
 
     if (remove_redundant_instructions(prog)) {
+      continue;
+    }
+    if (remove_stack_transfer(prog)) {
       continue;
     }
     if (flag_liveness_limit && move_transfer(prog)) {
