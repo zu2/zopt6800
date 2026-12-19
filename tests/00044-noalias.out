@@ -18,6 +18,16 @@
 	.code
 	stab	_a
 	staa	other
+	clra
+
+	.code
+	stab	@long
+	staa	_a
+	clra
+
+	.code
+	stab	_a
+	staa	@_a
 	ldab	_a
 	clra
 
@@ -35,3 +45,22 @@
 	clra
 L1:
 	rts
+
+	.code
+	ldx	#_a+1
+	stab	_a+3
+	staa	1,x
+	clra
+
+	.code
+	ldx	#_a+1
+	stab	_a+3
+	staa	2,x
+	ldab	_a+3
+	clra
+
+	.code
+	tsx
+	stab	0,x
+	staa	@long
+	clra

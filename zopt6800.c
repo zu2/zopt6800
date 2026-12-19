@@ -1071,59 +1071,108 @@ static bool registers_dead(Line *line, int regs, int *remaining)
   return false;
 }
 
-// Compare decimal X offsets or offsets from the same symbol.
-static int parse_operand_offset(const Line *line, size_t *base_len)
+typedef struct {
+  const char *base;
+  size_t len;
+  int offset;
+} Address;
+
+static Address parse_address(const char *operand)
 {
-  char *p = line->operand;
-  if (line->mode == INDEXED) {
-    *base_len = 0;
-  } else {
-    char *name = p + (*p == '@');
-    p = skip_symbol(name);
-    if (p == name) {
-      return -1;
+  const Address unknown = {.offset = -1};
+  Address addr = {0};
+  const char *p = operand;
+  if (!isdigit((unsigned char)*p)) {
+    if (*p == '@') {
+      p++;
     }
-    *base_len = p - line->operand;
+    addr.base = p;
+    p = skip_symbol((char *)p);
+    if (p == addr.base) {
+      return unknown;
+    }
+    addr.len = p - addr.base;
     if (!*p) {
-      return 0;
+      return addr;
     }
     if (*p++ != '+') {
-      return -1;
+      return unknown;
     }
   }
 
   if (!isdigit((unsigned char)*p) || (*p == '0' && isdigit((unsigned char)p[1]))) {
-    return -1;
+    return unknown;
   }
   char *end;
   long offset = strtol(p, &end, 10);
-  if (offset > 255 || strcasecmp(end, line->mode == INDEXED ? ",x" : "")) {
-    return -1;
+  if (addr.base) {
+    if (*end || offset > UINT16_MAX) {
+      return unknown;
+    }
+  } else if (offset > 255 || strcasecmp(end, ",x")) {
+    return unknown;
   }
-  return offset;
+  addr.offset = offset;
+  return addr;
+}
+
+static Address resolve_address(const Line *line, const Registers *regs)
+{
+  Address addr = parse_address(line->operand);
+  if (addr.offset < 0) {
+    return addr;
+  }
+
+  if (line->mode == INDEXED && regs->x.imm_text) {
+    Address x = parse_address(regs->x.imm_text + 1);
+    if (x.offset >= 0 && x.base) {
+      x.offset += addr.offset;
+      addr = x;
+    }
+  }
+
+  if (addr.offset >= UINT16_MAX) {
+    return (Address){.offset = -1};
+  }
+  return addr;
+}
+
+static bool same_base(Address a, Address b)
+{
+  if (!a.base || !b.base) {
+    return a.base == b.base;
+  }
+  return a.len == b.len && !memcmp(a.base, b.base, a.len);
 }
 
 static bool may_overlap(const Line *store, const Line *loc)
 {
-  size_t store_base_len, loc_base_len;
-  int store_offset = parse_operand_offset(store, &store_base_len);
-  int loc_offset = parse_operand_offset(loc, &loc_base_len);
-  if (store_offset < 0 || loc_offset < 0) {
+  const Registers *regs = &store->before;
+  Address a = resolve_address(store, regs);
+  Address b = resolve_address(loc, regs);
+  if (a.offset < 0 || b.offset < 0) {
     return true;
   }
-  if (store_base_len != loc_base_len
-      || strncmp(store->operand, loc->operand, store_base_len)) {
-    if (!noalias_prefix || !store_base_len || !loc_base_len) {
-      return true;
-    }
-    size_t len = strlen(noalias_prefix);
-    return strncmp(store->operand, noalias_prefix, len)
-        || strncmp(loc->operand, noalias_prefix, len);
+
+  if (same_base(a, b)) {
+    int store_size = (store->op == OP_STX || store->op == OP_STS) ? 2 : 1;
+    int loc_size = (loc->op == OP_LDX || loc->op == OP_STX || loc->op == OP_CPX) ? 2 : 1;
+    return a.offset < b.offset + loc_size && b.offset < a.offset + store_size;
   }
-  int store_size = (store->op == OP_STX || store->op == OP_STS) ? 2 : 1;
-  int loc_size = (loc->op == OP_LDX || loc->op == OP_STX || loc->op == OP_CPX) ? 2 : 1;
-  return store_offset < loc_offset + loc_size
-      && loc_offset < store_offset + store_size;
+
+  if (!a.base || !b.base) {
+    if (regs->x_is_sp_plus_1 && (store->mode == DIRECT || loc->mode == DIRECT)) {
+      return false;
+    }
+    return true;
+  }
+
+  if (!noalias_prefix) {
+    return true;
+  }
+  size_t len = strlen(noalias_prefix);
+  return strncmp(a.base, noalias_prefix, len)
+      && strncmp(b.base, noalias_prefix, len);
 }
 
 typedef struct {
@@ -1426,9 +1475,8 @@ static bool has_location(const Register *reg, const Line *line)
 
 static void add_location(Register *reg, const Line *line)
 {
-  size_t base_len;
   if (reg->nlocations == MAX_LOCATIONS
-      || parse_operand_offset(line, &base_len) < 0
+      || parse_address(line->operand).offset < 0
       || has_location(reg, line)) {
     return;
   }
