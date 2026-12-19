@@ -7,7 +7,7 @@
 6|inca||B=[buf]
 7|ins||B=[buf]
 8|bne|L1|B=[buf]
-9|rts||B=[buf]
+9|rts||A=0|B=[buf]
 10|ldab|#3
 11|ldaa|#7|B=3
 12|jmp|L4|A=7|B=3

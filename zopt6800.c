@@ -1120,7 +1120,7 @@ static bool may_overlap(const Line *store, const Line *loc)
         || strncmp(loc->operand, noalias_prefix, len);
   }
   int store_size = (store->op == OP_STX || store->op == OP_STS) ? 2 : 1;
-  int loc_size = (loc->op == OP_LDX || loc->op == OP_STX) ? 2 : 1;
+  int loc_size = (loc->op == OP_LDX || loc->op == OP_STX || loc->op == OP_CPX) ? 2 : 1;
   return store_offset < loc_offset + loc_size
       && loc_offset < store_offset + store_size;
 }
@@ -1768,6 +1768,82 @@ static bool merge_registers(Block *block, const Registers *src)
   return changed;
 }
 
+static void record_equal(Registers *regs, const Line *cmp)
+{
+  if ((regs->z_regs & A) && !regs->a.value_known) {
+    regs->a.value_known = true;
+    regs->a.value = 0;
+  }
+  if ((regs->z_regs & B) && !regs->b.value_known) {
+    regs->b.value_known = true;
+    regs->b.value = 0;
+  }
+  if ((regs->z_regs & X) && !regs->x.imm) {
+    regs->x.imm = "#0";
+  }
+  if (!cmp || is_register_barrier(cmp)) {
+    return;
+  }
+  Register *reg;
+  if (cmp->op == OP_CMPA) {
+    reg = &regs->a;
+  } else if (cmp->op == OP_CMPB) {
+    reg = &regs->b;
+  } else if (cmp->op == OP_CPX) {
+    reg = &regs->x;
+  } else {
+    return;
+  }
+  if (cmp->mode != IMMEDIATE) {
+    add_location(reg, cmp);
+    return;
+  }
+  if (!reg->imm) {
+    reg->imm = cmp->operand;
+  }
+
+  // 16-bit immediates are compared by spelling only.
+  if (cmp->op == OP_CPX) {
+    return;
+  }
+  Immediate8 imm = parse_imm8(cmp->operand + 1);
+  if (imm.known && !reg->value_known) {
+    reg->value_known = true;
+    reg->value = imm.value;
+  }
+}
+
+static bool merge_branch(const Block *block, const Registers *regs)
+{
+  const Line *br = block->last;
+  Registers target = *regs;
+  Registers fallthrough = *regs;
+
+  if (!is_register_barrier(br)) {
+    switch (br->op) {
+    case OP_BEQ:
+    case OP_JEQ:
+      record_equal(&target, br->prev);
+      break;
+    case OP_BNE:
+    case OP_JNE:
+      record_equal(&fallthrough, br->prev);
+      break;
+    default:
+      break;
+    }
+  }
+
+  bool changed = false;
+  if (block->target) {
+    changed |= merge_registers(block->target, &target);
+  }
+  if (block->fallthrough) {
+    changed |= merge_registers(block->fallthrough, &fallthrough);
+  }
+  return changed;
+}
+
 static bool analyze_block(Block *block)
 {
   Registers regs = block->in;
@@ -1788,14 +1864,7 @@ static bool analyze_block(Block *block)
     }
   }
 
-  bool changed = false;
-  if (block->target) {
-    changed |= merge_registers(block->target, &regs);
-  }
-  if (block->fallthrough) {
-    changed |= merge_registers(block->fallthrough, &regs);
-  }
-  return changed;
+  return merge_branch(block, &regs);
 }
 
 static void analyze_registers(CFG *cfg)

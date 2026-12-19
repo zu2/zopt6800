@@ -28,7 +28,7 @@
 23|nop||X=[ptr]
 24|incb||X=[ptr]
 25|bne|L5|X=[ptr]
-26|rts||X=[ptr]
+26|rts||B=0|X=[ptr]
 27|.export|L6
 28|clra|
 29|bne|L6|A=0
