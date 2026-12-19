@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <ctype.h>
+#include <errno.h>
 #include <getopt.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -20,7 +21,7 @@ typedef struct Block Block;
 #define MAX_LOCATIONS 16
 
 typedef struct {
-  const char *imm;
+  const char *imm_text;
   bool value_known;
   uint16_t value;
   int nlocations;
@@ -1127,11 +1128,15 @@ static bool may_overlap(const Line *store, const Line *loc)
 
 typedef struct {
   bool known;
-  uint8_t value;
-} Immediate8;
+  uint16_t value;
+} Immediate;
 
-static Immediate8 parse_imm8(const char *p)
+static Immediate parse_imm(const Line *line)
 {
+  if (line->mode != IMMEDIATE) {
+    return (Immediate){0};
+  }
+  const char *p = line->operand + 1;
   char part = *p;
   if (part == '<' || part == '>') {
     p++;
@@ -1146,29 +1151,35 @@ static Immediate8 parse_imm8(const char *p)
     p++;
   } else if (!strncasecmp(p, "0x", 2)) {
     base = 16;
-    p += 2;
   } else if (*p == '0' && p[1]) {
-    return (Immediate8){0};
+    return (Immediate){0};
   }
 
   if (!isxdigit((unsigned char)*p)) {
-    return (Immediate8){0};
+    return (Immediate){0};
   }
   char *end;
-  long value = strtol(p, &end, base);
-  if (*end || value > (negative ? 32768 : 65535)) {
-    return (Immediate8){0};
+  errno = 0;
+  long n = strtol(p, &end, base);
+  if (errno == ERANGE || end == p || *end) {
+    return (Immediate){0};
   }
-  if (negative) {
-    value = -value;
+  uint16_t value = negative ? -n : n;
+
+  switch (instructions[line->op].size[IMMEDIATE]) {
+  case 2:
+    if (part == '>') {
+      value >>= 8;
+    }
+    return (Immediate){true, (uint8_t)value};
+  case 3:
+    if (part == '<' || part == '>') {
+      return (Immediate){0};
+    }
+    return (Immediate){true, value};
+  default:
+    return (Immediate){0};
   }
-  if (part == '>') {
-    return (Immediate8){true, (uint8_t)((unsigned long)value >> 8)};
-  }
-  if (part != '<' && (value < -128 || value > 255)) {
-    return (Immediate8){0};
-  }
-  return (Immediate8){true, (uint8_t)value};
 }
 
 static void and0_to_lda0(Program *prog)
@@ -1180,7 +1191,7 @@ static void and0_to_lda0(Program *prog)
     if (line->op != OP_ANDA && line->op != OP_ANDB) {
       continue;
     }
-    Immediate8 imm = parse_imm8(line->operand + 1);
+    Immediate imm = parse_imm(line);
     if (!imm.known || imm.value != 0 || !strncmp(line->comment, ";@", 2)) {
       continue;
     }
@@ -1254,7 +1265,7 @@ static void shorten_immediate(Line *line)
   if (line->mode != IMMEDIATE) {
     return;
   }
-  Immediate8 imm = parse_imm8(line->operand + 1);
+  Immediate imm = parse_imm(line);
   if (!imm.known) {
     return;
   }
@@ -1330,8 +1341,8 @@ static bool try_merge_compare(Program *prog, Line *branch)
     return false;
   }
 
-  Immediate8 cmp_imm = parse_imm8(cmp->operand + 1);
-  Immediate8 op_imm = parse_imm8(op->operand + 1);
+  Immediate cmp_imm = parse_imm(cmp);
+  Immediate op_imm = parse_imm(op);
   if (!cmp_imm.known || !op_imm.known || cmp_imm.value != op_imm.value) {
     return false;
   }
@@ -1445,7 +1456,24 @@ static bool is_reload(const Line *line);
 
 static bool is_cpx_zero(const Line *line)
 {
-  return line->op == OP_CPX && !strcmp(line->operand, "#0");
+  if (line->op != OP_CPX) {
+    return false;
+  }
+  Immediate imm = parse_imm(line);
+  return imm.known && imm.value == 0;
+}
+
+static void record_imm(Register *reg, const Line *line)
+{
+  Immediate imm = parse_imm(line);
+  if (imm.known) {
+    if (!reg->value_known) {
+      reg->value_known = true;
+      reg->value = imm.value;
+    }
+  } else if (!reg->imm_text) {
+    reg->imm_text = line->operand;
+  }
 }
 
 static void update_registers(Registers *regs, Line *line)
@@ -1522,10 +1550,7 @@ static void update_registers(Registers *regs, Line *line)
     break;
   case OP_LDAA:
     if (line->mode == IMMEDIATE) {
-      regs->a.imm = line->operand;
-      Immediate8 imm = parse_imm8(line->operand + 1);
-      regs->a.value_known = imm.known;
-      regs->a.value = imm.value;
+      record_imm(&regs->a, line);
     } else if (has_location(&before->b, line)) {
       regs->a = before->b;
       regs->ab_equal = true;
@@ -1538,10 +1563,7 @@ static void update_registers(Registers *regs, Line *line)
     break;
   case OP_LDAB:
     if (line->mode == IMMEDIATE) {
-      regs->b.imm = line->operand;
-      Immediate8 imm = parse_imm8(line->operand + 1);
-      regs->b.value_known = imm.known;
-      regs->b.value = imm.value;
+      record_imm(&regs->b, line);
     } else if (has_location(&before->a, line)) {
       regs->b = before->a;
       regs->ab_equal = true;
@@ -1560,7 +1582,7 @@ static void update_registers(Registers *regs, Line *line)
     break;
   case OP_LDX:
     if (line->mode == IMMEDIATE) {
-      regs->x.imm = line->operand;
+      record_imm(&regs->x, line);
     } else if (line->mode != INDEXED) {
       add_location(&regs->x, line);
     }
@@ -1597,8 +1619,8 @@ static void update_registers(Registers *regs, Line *line)
 static bool merge_register(Register *reg, const Register *src)
 {
   bool changed = false;
-  if (reg->imm && (!src->imm || strcmp(reg->imm, src->imm))) {
-    reg->imm = NULL;
+  if (reg->imm_text && (!src->imm_text || strcmp(reg->imm_text, src->imm_text))) {
+    reg->imm_text = NULL;
     changed = true;
   }
   if (reg->value_known && (!src->value_known || reg->value != src->value)) {
@@ -1778,8 +1800,9 @@ static void record_equal(Registers *regs, const Line *cmp)
     regs->b.value_known = true;
     regs->b.value = 0;
   }
-  if ((regs->z_regs & X) && !regs->x.imm) {
-    regs->x.imm = "#0";
+  if ((regs->z_regs & X) && !regs->x.value_known) {
+    regs->x.value_known = true;
+    regs->x.value = 0;
   }
   if (!cmp || is_register_barrier(cmp)) {
     return;
@@ -1794,22 +1817,10 @@ static void record_equal(Registers *regs, const Line *cmp)
   } else {
     return;
   }
-  if (cmp->mode != IMMEDIATE) {
+  if (cmp->mode == IMMEDIATE) {
+    record_imm(reg, cmp);
+  } else {
     add_location(reg, cmp);
-    return;
-  }
-  if (!reg->imm) {
-    reg->imm = cmp->operand;
-  }
-
-  // 16-bit immediates are compared by spelling only.
-  if (cmp->op == OP_CPX) {
-    return;
-  }
-  Immediate8 imm = parse_imm8(cmp->operand + 1);
-  if (imm.known && !reg->value_known) {
-    reg->value_known = true;
-    reg->value = imm.value;
   }
 }
 
@@ -1938,11 +1949,11 @@ static bool is_reload(const Line *line)
   if (line->mode != IMMEDIATE) {
     return has_location(reg, line);
   }
-  if (reg->imm && !strcmp(reg->imm, line->operand)) {
-    return true;
+  Immediate imm = parse_imm(line);
+  if (imm.known) {
+    return reg->value_known && reg->value == imm.value;
   }
-  Immediate8 imm = parse_imm8(line->operand + 1);
-  return reg->value_known && imm.known && reg->value == imm.value;
+  return reg->imm_text && !strcmp(reg->imm_text, line->operand);
 }
 
 static bool remove_redundant_instructions(Program *prog)
