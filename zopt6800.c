@@ -2192,6 +2192,76 @@ static void move_tsx_before_label(Program *prog, Line *tsx)
   label->prev = tsx;
 }
 
+static bool same_byte(const Line *src, const Line *load)
+{
+  const Registers *regs = &load->before;
+  Address a = resolve_address(src, regs);
+  Address b = resolve_address(load, regs);
+  return a.offset >= 0 && a.offset == b.offset && same_base(a, b);
+}
+
+static Line *find_transfer_source(Line *load, Line *store)
+{
+  for (Line *p = load->prev; p; p = p->prev) {
+    const Instruction *ins = &instructions[p->op];
+    if (is_register_barrier(p) || p->op == OP_LABEL || ins->flow != NORMAL
+        || ((ins->read | ins->write) & S) || (ins->write & X)) {
+      break;
+    }
+    if (p->mode == INHERENT || p->mode == IMMEDIATE) {
+      continue;
+    }
+    if ((p->op == OP_LDAA || p->op == OP_LDAB || p->op == OP_STAA || p->op == OP_STAB)
+        && same_byte(p, load)) {
+      return p;
+    }
+    if ((ins->write & MEM) && may_overlap(p, load)) {
+      break;
+    }
+    if (may_overlap(store, p)) {
+      break;
+    }
+  }
+  return NULL;
+}
+
+static bool move_transfer(Program *prog)
+{
+  for (Line *load = prog->head; load && load->next; load = load->next) {
+    Line *store = load->next;
+    if (!((load->op == OP_LDAA && store->op == OP_STAA)
+          || (load->op == OP_LDAB && store->op == OP_STAB))) {
+      continue;
+    }
+    if (load->mode == IMMEDIATE || is_register_barrier(load) || is_register_barrier(store)) {
+      continue;
+    }
+    Line *src = find_transfer_source(load, store);
+    if (!src) {
+      continue;
+    }
+    int remaining = flag_liveness_limit;
+    if (may_overlap(store, load)
+        || !registers_dead(store->next, instructions[load->op].write, &remaining)) {
+      continue;
+    }
+    if (src->op == OP_LDAA || src->op == OP_STAA) {
+      store->op = OP_STAA;
+    } else {
+      store->op = OP_STAB;
+    }
+    store->mnemonic = instructions[store->op].name;
+    unlink_line(prog, store);
+    store->prev = src;
+    store->next = src->next;
+    src->next->prev = store;
+    src->next = store;
+    remove_instruction(prog, load);
+    return true;
+  }
+  return false;
+}
+
 static void optimize(Program *prog)
 {
   and0_to_lda0(prog);
@@ -2213,6 +2283,9 @@ static void optimize(Program *prog)
     }
 
     if (remove_redundant_instructions(prog)) {
+      continue;
+    }
+    if (flag_liveness_limit && move_transfer(prog)) {
       continue;
     }
     if (flag_liveness_limit && remove_dead_writes(prog)) {

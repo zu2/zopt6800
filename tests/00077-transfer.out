@@ -1,0 +1,28 @@
+	staa	0,x
+	staa	1,x
+	adcb	#2
+	clrb
+	rts
+
+	.code
+	ldab	3,x
+	stab	9,x
+	incb
+	clra
+	rts
+
+	.code
+	stab	0,x
+	incb
+	ldab	0,x
+	stab	1,x
+	rts
+
+	.code
+	stab	0,x
+	incb
+	cpx	1,x
+	ldab	0,x
+	stab	2,x
+	clrb
+	rts
