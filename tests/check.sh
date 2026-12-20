@@ -17,16 +17,18 @@ trap 'rm -rf "$tmp"' 0
 
 run()
 {
-    if [ -f "$rules" ]; then
-        set -- --rules "$rules" "$@"
-    fi
+    for file in "$base.rules" "$base".[0-9].rules; do
+        if [ -f "$file" ]; then
+            set -- "$@" "$file"
+        fi
+    done
     "$opt" "$@"
 }
 
 check()
 {
-    rules=${1%.s}.rules
-    expected=${1%.s}.fail
+    base=${1%.s}
+    expected=$base.fail
     if [ -f "$expected" ]; then
         status=0
         run < "$1" > "$tmp/out" 2> "$tmp/err" || status=$?
@@ -35,21 +37,21 @@ check()
         diff -u "$expected" "$tmp/err" || return 1
         return 0
     fi
-    err=${1%.s}.err
+    err=$base.err
     if [ ! -f "$err" ]; then
         err=/dev/null
     fi
-    if [ -f "${1%.s}.cfg" ]; then
-        expected=${1%.s}.cfg
+    if [ -f "$base.cfg" ]; then
+        expected=$base.cfg
         run --dump-cfg < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
-    elif [ -f "${1%.s}.regs" ]; then
-        expected=${1%.s}.regs
+    elif [ -f "$base.regs" ]; then
+        expected=$base.regs
         run --dump-registers < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
-    elif [ -f "${1%.s}.dump" ]; then
-        expected=${1%.s}.dump
+    elif [ -f "$base.dump" ]; then
+        expected=$base.dump
         run --dump < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
-    elif [ -f "${1%.s}.out" ]; then
-        expected=${1%.s}.out
+    elif [ -f "$base.out" ]; then
+        expected=$base.out
         run < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
     else
         echo "Missing .cfg, .regs, .dump or .out for $1" >&2

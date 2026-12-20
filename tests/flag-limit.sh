@@ -56,4 +56,4 @@ invalid --flag-liveness-limit=
 invalid --flag-liveness-limit -1
 invalid --flag-liveness-limit 129
 invalid --flag-liveness-limit 1x
-invalid extra
+invalid --rules extra

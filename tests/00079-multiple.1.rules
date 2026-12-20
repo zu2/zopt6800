@@ -1,0 +1,7 @@
+	nop
+=
+	pshb
+
+	rts
+=
+	pshb

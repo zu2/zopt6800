@@ -22,7 +22,6 @@ typedef enum {
 
 typedef struct {
   Mode mode;
-  const char *rules_path;
   int flag_liveness_limit;
 } Options;
 
@@ -480,7 +479,7 @@ static void read_directive(char *p, const char *path, int lineno)
   }
 }
 
-static Rule *read_rules(const char *path)
+static Rule **read_rule_file(const char *path, Rule **next)
 {
   FILE *fp = fopen(path, "r");
   if (!fp) {
@@ -491,8 +490,6 @@ static Rule *read_rules(const char *path)
   char *input = read_input(fp, path);
   fclose(fp);
 
-  Rule *head = NULL;
-  Rule **next = &head;
   int lineno = 0;
   char *p;
   while ((p = read_rule_line(&input, &lineno))) {
@@ -525,6 +522,16 @@ static Rule *read_rules(const char *path)
     }
     *next = rule;
     next = &rule->next;
+  }
+  return next;
+}
+
+static Rule *read_rules(char **paths)
+{
+  Rule *head = NULL;
+  Rule **next = &head;
+  for (; *paths; paths++) {
+    next = read_rule_file(*paths, next);
   }
   return head;
 }
@@ -2400,7 +2407,7 @@ static void output(Line *line)
 
 static void usage(void)
 {
-  fprintf(stderr, "usage: zopt6800 [--dump | --dump-registers | --dump-cfg] [--rules file] [--flag-liveness-limit 0..%d]\n",
+  fprintf(stderr, "usage: zopt6800 [--dump | --dump-registers | --dump-cfg] [--flag-liveness-limit 0..%d] [rules ...]\n",
           MAX_FLAG_LIVENESS_LIMIT);
   exit(2);
 }
@@ -2408,7 +2415,6 @@ static void usage(void)
 static void parse_options(int argc, char **argv)
 {
   static const struct option long_options[] = {
-    {"rules", required_argument, NULL, 'r'},
     {"dump-cfg", no_argument, NULL, 'C'},
     {"dump-registers", no_argument, NULL, 'R'},
     {"dump", no_argument, NULL, 'd'},
@@ -2421,9 +2427,6 @@ static void parse_options(int argc, char **argv)
   while ((c = getopt_long(argc, argv, "", long_options, NULL)) != -1) {
     Mode mode;
     switch (c) {
-    case 'r':
-      options.rules_path = optarg;
-      continue;
     case 'C':
       mode = MODE_DUMP_CFG;
       break;
@@ -2450,7 +2453,7 @@ static void parse_options(int argc, char **argv)
     }
     options.mode = mode;
   }
-  if (optind != argc || conflict) {
+  if (conflict) {
     usage();
   }
 }
@@ -2458,13 +2461,13 @@ static void parse_options(int argc, char **argv)
 int main(int argc, char **argv)
 {
   parse_options(argc, argv);
+  Rule *rules = read_rules(argv + optind);
 
   char *input = read_input(stdin, "stdin");
   Program prog = read_lines(input);
 
   mark_locked_lines(prog.head);
-  if (options.rules_path) {
-    Rule *rules = read_rules(options.rules_path);
+  if (rules) {
     apply_rules(&prog, rules);
   }
   resolve_labels(prog.head);
