@@ -12,9 +12,9 @@
 10|tab||A=7|X=SP+1
 11|beq|L3|A=7|B=7|A=B|X=SP+1
 12|ins||A=7|B=7|A=B|X=SP+1
-13|ldaa|#8|A=7|B=7|A=B
-14|bne|L3|A=8|B=7
-15|rts||A=8|B=7
+13|ldaa|#8|A=7|B=7|A=B|X=SP+0
+14|bne|L3|A=8|B=7|X=SP+0
+15|rts||A=8|B=7|X=SP+0
 16|||B=7
 16|nop||B=7
 17|ldx|ptr|B=7

@@ -7,13 +7,13 @@
 7|tsx||A=10|A=[_bar]|B=11
 8|ldab|3,x|A=10|A=[_bar]|B=11|X=SP+1
 9|ins||A=10|A=[_bar]|B=[3,x]|X=SP+1
-10|ldx|2,x|A=10|A=[_bar]|B=[3,x]
+10|ldx|2,x|A=10|A=[_bar]|B=[3,x]|X=SP+0
 11|stx|_p|A=10|A=[_bar]
 12|stab|_p+1|A=10|A=[_bar]|X=[_p]
 13|txs||A=10|A=[_bar]|B=[_p+1]
 14|psha||A=10|A=[_bar]|B=[_p+1]|X=SP+1
-15|pulb||A=10
-16|jsr|_f|A=10
+15|pulb||A=10|X=SP+2
+16|jsr|_f|A=10|X=SP+1
 17|rts|
 18|ldaa|_m
 19|tab||A=[_m]

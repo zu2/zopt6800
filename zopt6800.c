@@ -78,7 +78,8 @@ typedef struct {
   Register b;
   Register x;
   bool ab_equal;
-  bool x_is_sp_plus_1;
+  bool x_sp_known;
+  int x_sp_offset;  // X - (SP + 1)
   int n_regs;  // Registers whose sign bit matches N
   int z_regs;  // Registers whose zero test matches Z
   int clear_flags;  // Flags known to be clear
@@ -1203,6 +1204,11 @@ static bool same_base(Address a, Address b)
   return a.len == b.len && !memcmp(a.base, b.base, a.len);
 }
 
+static bool x_is_sp_plus_1(const Registers *regs)
+{
+  return regs->x_sp_known && regs->x_sp_offset == 0;
+}
+
 static bool may_overlap(const Line *store, const Line *loc)
 {
   const Registers *regs = &store->before;
@@ -1219,7 +1225,7 @@ static bool may_overlap(const Line *store, const Line *loc)
   }
 
   if (!a.base || !b.base) {
-    if (regs->x_is_sp_plus_1 && (store->mode == DIRECT || loc->mode == DIRECT)) {
+    if (x_is_sp_plus_1(regs) && (store->mode == DIRECT || loc->mode == DIRECT)) {
       return false;
     }
     return true;
@@ -1610,7 +1616,7 @@ static void update_registers(Registers *regs, Line *line)
     regs->ab_equal = false;
   }
   if (writes & (X | S)) {
-    regs->x_is_sp_plus_1 = false;
+    regs->x_sp_known = false;
   }
   if (writes & (X | MEM)) {
     invalidate_locations(&regs->a, line);
@@ -1636,7 +1642,26 @@ static void update_registers(Registers *regs, Line *line)
     break;
   case OP_TSX:
   case OP_TXS:
-    regs->x_is_sp_plus_1 = true;
+    regs->x_sp_known = true;
+    regs->x_sp_offset = 0;
+    break;
+  case OP_INX:
+  case OP_DES:
+  case OP_PSHA:
+  case OP_PSHB:
+    if (before->x_sp_known && before->x_sp_offset < INT16_MAX) {
+      regs->x_sp_known = true;
+      regs->x_sp_offset = before->x_sp_offset + 1;
+    }
+    break;
+  case OP_DEX:
+  case OP_INS:
+  case OP_PULA:
+  case OP_PULB:
+    if (before->x_sp_known && before->x_sp_offset > INT16_MIN) {
+      regs->x_sp_known = true;
+      regs->x_sp_offset = before->x_sp_offset - 1;
+    }
     break;
   case OP_CLRA:
     regs->a = (Register){.value_known = true, .value = 0};
@@ -1707,7 +1732,7 @@ static void update_registers(Registers *regs, Line *line)
   if (before->ab_equal && (line->op == OP_TAB || line->op == OP_TBA)) {
     changes &= ~(A | B);
   }
-  if (line->op == OP_TXS && before->x_is_sp_plus_1) {
+  if (line->op == OP_TXS && x_is_sp_plus_1(before)) {
     changes &= ~S;
   }
 
@@ -1889,8 +1914,8 @@ static bool merge_registers(Block *block, const Registers *src)
     regs->ab_equal = false;
     changed = true;
   }
-  if (regs->x_is_sp_plus_1 && !src->x_is_sp_plus_1) {
-    regs->x_is_sp_plus_1 = false;
+  if (regs->x_sp_known && (!src->x_sp_known || regs->x_sp_offset != src->x_sp_offset)) {
+    regs->x_sp_known = false;
     changed = true;
   }
   return changed;
@@ -2034,7 +2059,7 @@ static bool is_reload(const Line *line)
   const Register *reg;
   switch (line->op) {
   case OP_TSX:
-    return regs->x_is_sp_plus_1;
+    return x_is_sp_plus_1(regs);
   case OP_CLRA:
     return regs->a.value_known && regs->a.value == 0;
   case OP_CLRB:
@@ -2134,8 +2159,8 @@ static void dump_register_state(const Line *line)
     if (regs->ab_equal) {
       printf("|A=B");
     }
-    if (regs->x_is_sp_plus_1) {
-      printf("|X=SP+1");
+    if (regs->x_sp_known) {
+      printf("|X=SP%+d", regs->x_sp_offset + 1);
     }
     printf("\n");
   }
@@ -2197,7 +2222,7 @@ static void shorten_jumps(Program *prog)
 
 static bool can_skip_tsx(const Line *branch)
 {
-  if (!branch->before.x_is_sp_plus_1) {
+  if (!x_is_sp_plus_1(&branch->before)) {
     return false;
   }
   if (branch->op == OP_JMP || instructions[branch->op].flow == JXX
@@ -2221,7 +2246,7 @@ static Line *find_movable_tsx(const CFG *cfg)
       continue;
     }
     Line *tsx = label->next;
-    if (!tsx || tsx->op != OP_TSX || is_register_barrier(tsx) || tsx->before.x_is_sp_plus_1) {
+    if (!tsx || tsx->op != OP_TSX || is_register_barrier(tsx) || x_is_sp_plus_1(&tsx->before)) {
       continue;
     }
 
@@ -2271,7 +2296,7 @@ static bool remove_stack_transfer(Program *prog)
       continue;
     }
     // With X = SP + 1 before the push, the saved byte is at X - 1.
-    if (load->mode == INDEXED && !push->before.x_is_sp_plus_1) {
+    if (load->mode == INDEXED && !x_is_sp_plus_1(&push->before)) {
       continue;
     }
 
