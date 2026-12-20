@@ -22,13 +22,43 @@ typedef enum {
 
 typedef struct {
   Mode mode;
+  int move_tsx;
   int flag_liveness_limit;
 } Options;
 
 static Options options = {
   .mode = MODE_OPTIMIZE,
+  .move_tsx = 1,
   .flag_liveness_limit = MAX_FLAG_LIVENESS_LIMIT,
 };
+
+static Options command_options = {
+  .move_tsx = -1,
+  .flag_liveness_limit = -1,
+};
+
+static bool set_option(Options *opts, const char *name, const char *value)
+{
+  if (!strcmp(name, "move-tsx")) {
+    if (!strcmp(value, "on")) {
+      opts->move_tsx = 1;
+    } else if (!strcmp(value, "off")) {
+      opts->move_tsx = 0;
+    } else {
+      return false;
+    }
+  } else if (!strcmp(name, "flag-liveness-limit")) {
+    char *end;
+    long limit = strtol(value, &end, 10);
+    if (!isdigit((unsigned char)*value) || *end || limit > MAX_FLAG_LIVENESS_LIMIT) {
+      return false;
+    }
+    opts->flag_liveness_limit = limit;
+  } else {
+    return false;
+  }
+  return true;
+}
 
 typedef struct Line Line;
 typedef struct Block Block;
@@ -413,7 +443,8 @@ static bool read_flag_directive(char *p)
     }
     dest = &default_flags;
   } else if (strcmp(directive, ";@return")) {
-    return false;
+    char *value = strtok(NULL, " \t");
+    return value && !strtok(NULL, " \t") && set_option(&options, directive + 2, value);
   }
 
   char *mask = strtok(NULL, " \t");
@@ -2353,8 +2384,11 @@ static void optimize(Program *prog)
     }
     CFG cfg = build_cfg(prog->head);
     analyze_registers(&cfg);
-    build_predecessors(&cfg);
-    Line *tsx = find_movable_tsx(&cfg);
+    Line *tsx = NULL;
+    if (options.move_tsx) {
+      build_predecessors(&cfg);
+      tsx = find_movable_tsx(&cfg);
+    }
     free_cfg(&cfg);
     if (tsx) {
       move_tsx_before_label(prog, tsx);
@@ -2407,7 +2441,8 @@ static void output(Line *line)
 
 static void usage(void)
 {
-  fprintf(stderr, "usage: zopt6800 [--dump | --dump-registers | --dump-cfg] [--flag-liveness-limit 0..%d] [rules ...]\n",
+  fprintf(stderr, "usage: zopt6800 [--dump | --dump-registers | --dump-cfg] "
+                  "[-f[no-]move-tsx] [-fflag-liveness-limit=0..%d] [rules ...]\n",
           MAX_FLAG_LIVENESS_LIMIT);
   exit(2);
 }
@@ -2418,13 +2453,12 @@ static void parse_options(int argc, char **argv)
     {"dump-cfg", no_argument, NULL, 'C'},
     {"dump-registers", no_argument, NULL, 'R'},
     {"dump", no_argument, NULL, 'd'},
-    {"flag-liveness-limit", required_argument, NULL, 'f'},
     {NULL, 0, NULL, 0}
   };
 
   bool conflict = false;
   int c;
-  while ((c = getopt_long(argc, argv, "", long_options, NULL)) != -1) {
+  while ((c = getopt_long(argc, argv, "f:", long_options, NULL)) != -1) {
     Mode mode;
     switch (c) {
     case 'C':
@@ -2437,12 +2471,22 @@ static void parse_options(int argc, char **argv)
       mode = MODE_DUMP;
       break;
     case 'f': {
-      char *end;
-      long limit = strtol(optarg, &end, 10);
-      if (!isdigit((unsigned char)*optarg) || *end || limit > MAX_FLAG_LIVENESS_LIMIT) {
+      char *name = optarg;
+      char *value = strchr(name, '=');
+      if (value) {
+        *value++ = '\0';
+        if (!isdigit((unsigned char)*value)) {
+          usage();
+        }
+      } else if (!strncmp(name, "no-", 3)) {
+        name += 3;
+        value = "off";
+      } else {
+        value = "on";
+      }
+      if (!set_option(&command_options, name, value)) {
         usage();
       }
-      options.flag_liveness_limit = limit;
       continue;
     }
     default:
@@ -2462,6 +2506,12 @@ int main(int argc, char **argv)
 {
   parse_options(argc, argv);
   Rule *rules = read_rules(argv + optind);
+  if (command_options.move_tsx != -1) {
+    options.move_tsx = command_options.move_tsx;
+  }
+  if (command_options.flag_liveness_limit != -1) {
+    options.flag_liveness_limit = command_options.flag_liveness_limit;
+  }
 
   char *input = read_input(stdin, "stdin");
   Program prog = read_lines(input);

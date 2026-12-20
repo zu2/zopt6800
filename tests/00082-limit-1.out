@@ -1,0 +1,3 @@
+	ldab	value
+	clc
+	adca	#0
