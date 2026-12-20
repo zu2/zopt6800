@@ -12,8 +12,8 @@
 12|stab|_p+1|A=10|A=[_bar]|X=[_p]
 13|txs||A=10|A=[_bar]|B=[_p+1]
 14|psha||A=10|A=[_bar]|B=[_p+1]|X=SP+1
-15|pulb||A=10|X=SP+2
-16|jsr|_f|A=10|X=SP+1
+15|pulb||A=10|A=[_bar]|B=[_p+1]|X=SP+2
+16|jsr|_f|A=10|A=[_bar]|X=SP+1
 17|rts|
 18|ldaa|_m
 19|tab||A=[_m]

@@ -1539,9 +1539,12 @@ static bool has_location(const Register *reg, const Line *line)
 
 static void add_location(Register *reg, const Line *line)
 {
-  if (reg->nlocations == MAX_LOCATIONS
-      || parse_address(line->operand).offset < 0
-      || has_location(reg, line)) {
+  Address addr = parse_address(line->operand);
+  if (reg->nlocations == MAX_LOCATIONS || addr.offset < 0 || has_location(reg, line)) {
+    return;
+  }
+  if (line->mode == INDEXED && line->before.x_sp_known
+      && line->before.x_sp_offset + addr.offset < 0) {
     return;
   }
   reg->locations[reg->nlocations++] = line;
@@ -1556,7 +1559,14 @@ static void invalidate_locations(Register *reg, const Line *line)
     if ((writes & X) && loc->mode == INDEXED) {
       continue;
     }
-    if ((writes & MEM) && ((writes & S) || may_overlap(line, loc))) {
+    if ((writes & S) && loc->mode == INDEXED) {
+      // INS and PUL release the byte at the old SP + 1.
+      if (line->op == OP_LDS || !line->before.x_sp_known
+          || line->before.x_sp_offset + parse_address(loc->operand).offset <= 0) {
+        continue;
+      }
+    }
+    if ((writes & MEM) && may_overlap(line, loc)) {
       continue;
     }
     reg->locations[n++] = loc;
@@ -1618,7 +1628,9 @@ static void update_registers(Registers *regs, Line *line)
   if (writes & (X | S)) {
     regs->x_sp_known = false;
   }
-  if (writes & (X | MEM)) {
+  bool release = line->op == OP_INS || line->op == OP_PULA || line->op == OP_PULB;
+  bool store = (writes & MEM) && !(writes & S);
+  if ((writes & X) || store || release || line->op == OP_LDS) {
     invalidate_locations(&regs->a, line);
     invalidate_locations(&regs->b, line);
     invalidate_locations(&regs->x, line);

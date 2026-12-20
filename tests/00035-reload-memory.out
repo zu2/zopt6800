@@ -35,7 +35,6 @@
 	.code
 	stab	buf
 	psha
-	ldab	buf
 	pshb
 	clra
 
