@@ -13,7 +13,23 @@
 
 #define MAX_FLAG_LIVENESS_LIMIT 128
 
-static int flag_liveness_limit = MAX_FLAG_LIVENESS_LIMIT;
+typedef enum {
+  MODE_OPTIMIZE,
+  MODE_DUMP,
+  MODE_DUMP_REGISTERS,
+  MODE_DUMP_CFG,
+} Mode;
+
+typedef struct {
+  Mode mode;
+  const char *rules_path;
+  int flag_liveness_limit;
+} Options;
+
+static Options options = {
+  .mode = MODE_OPTIMIZE,
+  .flag_liveness_limit = MAX_FLAG_LIVENESS_LIMIT,
+};
 
 typedef struct Line Line;
 typedef struct Block Block;
@@ -444,6 +460,26 @@ static bool read_flag_directive(char *p)
   return true;
 }
 
+static void read_directive(char *p, const char *path, int lineno)
+{
+  if (!strncmp(p, ";@noalias", 9) && (!p[9] || p[9] == ' ' || p[9] == '\t')) {
+    char *prefix = skip_space(p + 9);
+    size_t len = strlen(prefix);
+    if (noalias_prefix || len < 3 || prefix[0] != '"' || prefix[len - 1] != '"'
+        || skip_symbol(prefix + 1) != prefix + len - 1) {
+      fprintf(stderr, "%s:%d: invalid noalias directive\n", path, lineno);
+      exit(1);
+    }
+    prefix[len - 1] = '\0';
+    noalias_prefix = prefix + 1;
+    return;
+  }
+  if (!read_flag_directive(p)) {
+    fprintf(stderr, "%s:%d: invalid flag directive\n", path, lineno);
+    exit(1);
+  }
+}
+
 static Rule *read_rules(const char *path)
 {
   FILE *fp = fopen(path, "r");
@@ -464,24 +500,8 @@ static Rule *read_rules(const char *path)
       continue;
     }
 
-    if (!strncmp(p, ";@noalias", 9) && (!p[9] || p[9] == ' ' || p[9] == '\t')) {
-      char *prefix = skip_space(p + 9);
-      size_t len = strlen(prefix);
-      if (noalias_prefix || len < 3 || prefix[0] != '"' || prefix[len - 1] != '"'
-          || skip_symbol(prefix + 1) != prefix + len - 1) {
-        fprintf(stderr, "%s:%d: invalid noalias directive\n", path, lineno);
-        exit(1);
-      }
-      prefix[len - 1] = '\0';
-      noalias_prefix = prefix + 1;
-      continue;
-    }
-
     if (!strncmp(p, ";@", 2)) {
-      if (!read_flag_directive(p)) {
-        fprintf(stderr, "%s:%d: invalid flag directive\n", path, lineno);
-        exit(1);
-      }
+      read_directive(p, path, lineno);
       continue;
     }
 
@@ -1324,7 +1344,7 @@ static void shorten_immediate(Line *line)
     if (rules[i].op != line->op || rules[i].value != imm.value) {
       continue;
     }
-    int remaining = flag_liveness_limit;
+    int remaining = options.flag_liveness_limit;
     if (registers_dead(line->next, rules[i].flags, &remaining)) {
       op = rules[i].replacement;
     }
@@ -1397,7 +1417,7 @@ static bool try_merge_compare(Program *prog, Line *branch)
   }
 
   // Only the taken path loses the old accumulator value.
-  int remaining = flag_liveness_limit;
+  int remaining = options.flag_liveness_limit;
   if (!registers_dead(branch->target, instructions[cmp->op].read, &remaining)) {
     return false;
   }
@@ -1454,7 +1474,7 @@ static bool remove_dead_writes(Program *prog)
       continue;
     }
 
-    int remaining = flag_liveness_limit;
+    int remaining = options.flag_liveness_limit;
     if (registers_dead(line->next, instructions[line->op].write, &remaining)) {
       remove_instruction(prog, line);
       changed = true;
@@ -2020,7 +2040,7 @@ static bool remove_redundant_instructions(Program *prog)
     switch (line->op) {
     case OP_TSTA:
     case OP_TSTB:
-      if (!flag_liveness_limit) {
+      if (!options.flag_liveness_limit) {
         continue;
       }
       break;
@@ -2045,7 +2065,7 @@ static bool remove_redundant_instructions(Program *prog)
 
     int flags_to_check = line->changes | (instructions[line->op].write & ccr_dirty);
     if (flags_to_check) {
-      int remaining = flag_liveness_limit;
+      int remaining = options.flag_liveness_limit;
       if (!registers_dead(next, flags_to_check, &remaining)) {
         continue;
       }
@@ -2085,7 +2105,7 @@ static void dump_register_state(const Line *line)
 
 static void shorten_instructions(Program *prog)
 {
-  if (!flag_liveness_limit) {
+  if (!options.flag_liveness_limit) {
     return;
   }
   // Shortening preserves A and B, so Line.before remains valid for shorter_load().
@@ -2292,7 +2312,7 @@ static bool move_transfer(Program *prog)
     if (!src) {
       continue;
     }
-    int remaining = flag_liveness_limit;
+    int remaining = options.flag_liveness_limit;
     if (may_overlap(store, load)
         || !registers_dead(store->next, instructions[load->op].write, &remaining)) {
       continue;
@@ -2340,10 +2360,10 @@ static void optimize(Program *prog)
     if (remove_stack_transfer(prog)) {
       continue;
     }
-    if (flag_liveness_limit && move_transfer(prog)) {
+    if (options.flag_liveness_limit && move_transfer(prog)) {
       continue;
     }
-    if (flag_liveness_limit && remove_dead_writes(prog)) {
+    if (options.flag_liveness_limit && remove_dead_writes(prog)) {
       continue;
     }
     break;
@@ -2385,9 +2405,9 @@ static void usage(void)
   exit(2);
 }
 
-int main(int argc, char **argv)
+static void parse_options(int argc, char **argv)
 {
-  static const struct option options[] = {
+  static const struct option long_options[] = {
     {"rules", required_argument, NULL, 'r'},
     {"dump-cfg", no_argument, NULL, 'C'},
     {"dump-registers", no_argument, NULL, 'R'},
@@ -2396,24 +2416,22 @@ int main(int argc, char **argv)
     {NULL, 0, NULL, 0}
   };
 
-  const char *rules_path = NULL;
-  bool dump_only = false;
-  bool show_registers = false;
-  bool show_cfg = false;
+  bool conflict = false;
   int c;
-  while ((c = getopt_long(argc, argv, "", options, NULL)) != -1) {
+  while ((c = getopt_long(argc, argv, "", long_options, NULL)) != -1) {
+    Mode mode;
     switch (c) {
     case 'r':
-      rules_path = optarg;
-      break;
+      options.rules_path = optarg;
+      continue;
     case 'C':
-      show_cfg = true;
+      mode = MODE_DUMP_CFG;
       break;
     case 'R':
-      show_registers = true;
+      mode = MODE_DUMP_REGISTERS;
       break;
     case 'd':
-      dump_only = true;
+      mode = MODE_DUMP;
       break;
     case 'f': {
       char *end;
@@ -2421,38 +2439,55 @@ int main(int argc, char **argv)
       if (!isdigit((unsigned char)*optarg) || *end || limit > MAX_FLAG_LIVENESS_LIMIT) {
         usage();
       }
-      flag_liveness_limit = limit;
-      break;
+      options.flag_liveness_limit = limit;
+      continue;
     }
     default:
       usage();
     }
+    if (options.mode != MODE_OPTIMIZE && options.mode != mode) {
+      conflict = true;
+    }
+    options.mode = mode;
   }
-  if (optind != argc || show_registers + dump_only + show_cfg > 1) {
+  if (optind != argc || conflict) {
     usage();
   }
+}
+
+int main(int argc, char **argv)
+{
+  parse_options(argc, argv);
 
   char *input = read_input(stdin, "stdin");
   Program prog = read_lines(input);
 
   mark_locked_lines(prog.head);
-  if (rules_path) {
-    apply_rules(&prog, read_rules(rules_path));
+  if (options.rules_path) {
+    Rule *rules = read_rules(options.rules_path);
+    apply_rules(&prog, rules);
   }
   resolve_labels(prog.head);
-  if (show_cfg) {
+
+  switch (options.mode) {
+  case MODE_DUMP_CFG: {
     CFG cfg = build_cfg(prog.head);
     build_predecessors(&cfg);
     dump_cfg(&cfg);
     free_cfg(&cfg);
-  } else if (show_registers) {
+    break;
+  }
+  case MODE_DUMP_REGISTERS:
     analyze_program(prog.head);
     dump_register_state(prog.head);
-  } else if (dump_only) {
+    break;
+  case MODE_DUMP:
     dump(prog.head);
-  } else {
+    break;
+  case MODE_OPTIMIZE:
     optimize(&prog);
     output(prog.head);
+    break;
   }
 
   fflush(stdout);
