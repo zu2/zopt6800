@@ -1319,6 +1319,59 @@ static bool may_overlap(const Line *store, const Line *loc)
 }
 
 typedef struct {
+  const char *symbol;
+  size_t len;
+  uint16_t value;
+} Expr;
+
+// $ff81+5+_a -> _a + $ff86
+// Return the first character after the expression, or NULL on error.
+static const char *parse_expr(const char *p, Expr *expr)
+{
+  *expr = (Expr){0};
+  bool subtract = *p == '-';
+  if (subtract) {
+    p++;
+  }
+
+  for (;;) {
+    if (isdigit((unsigned char)*p) || *p == '$') {
+      // Decimal, octal, 0xhex or $hex.
+      int base = 0;
+      if (*p == '$') {
+        base = 16;
+        p++;
+        if (!isxdigit((unsigned char)*p)) {
+          return NULL;
+        }
+      }
+      char *end;
+      errno = 0;
+      unsigned long n = strtoul(p, &end, base);
+      if (errno == ERANGE) {
+        return NULL;
+      }
+      expr->value += subtract ? -n : n;
+      p = end;
+    } else {
+      // At most one symbol, with a positive sign.
+      const char *end = skip_symbol((char *)p);
+      if (end == p || subtract || expr->symbol) {
+        return NULL;
+      }
+      expr->symbol = p;
+      expr->len = end - p;
+      p = end;
+    }
+
+    if (*p != '+' && *p != '-') {
+      return p;
+    }
+    subtract = *p++ == '-';
+  }
+}
+
+typedef struct {
   bool known;
   uint16_t value;
 } Immediate;
@@ -1333,31 +1386,14 @@ static Immediate parse_imm(const Line *line)
   if (part == '<' || part == '>') {
     p++;
   }
-  bool negative = *p == '-';
-  if (negative) {
-    p++;
-  }
-  int base = 10;
-  if (*p == '$') {
-    base = 16;
-    p++;
-  } else if (!strncasecmp(p, "0x", 2)) {
-    base = 16;
-  } else if (*p == '0' && p[1]) {
+  Expr expr;
+  const char *end = parse_expr(p, &expr);
+  if (!end || *end || expr.symbol) {
     return (Immediate){0};
   }
 
-  if (!isxdigit((unsigned char)*p)) {
-    return (Immediate){0};
-  }
-  char *end;
-  errno = 0;
-  long n = strtol(p, &end, base);
-  if (errno == ERANGE || end == p || *end) {
-    return (Immediate){0};
-  }
-  uint16_t value = negative ? -n : n;
-
+  // Select the byte after evaluating the whole expression.
+  uint16_t value = expr.value;
   switch (instructions[line->op].size[IMMEDIATE]) {
   case 2:
     if (part == '>') {

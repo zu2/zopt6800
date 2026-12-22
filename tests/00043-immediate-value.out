@@ -1,6 +1,6 @@
 	ldab	#<symbol
-	adda	#1+0
-	subb	#>256+1
+	inca
+	decb
 	addb	#257
 	ldaa	#<65536
 	eorb	#$ff	;@keep
@@ -8,3 +8,18 @@
 	ldab	#0
 	;@opt on
 	aba
+
+	ldaa	#>255+1
+	staa	a
+	staa	b
+	ldab	#<$ff81+5-1
+	stab	c
+	stab	d
+	ldx	#-1+1
+	stx	e
+	stx	f
+	ldaa	#<1+buf
+	staa	g
+	ldaa	#1
+	staa	h
+	rts

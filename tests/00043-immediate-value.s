@@ -8,3 +8,21 @@
 	ldab #0
 ;@opt on
 	aba
+
+	ldaa #>255+1
+	staa a
+	ldaa #1
+	staa b
+	ldab #<$ff81+5-1
+	stab c
+	ldab #$85
+	stab d
+	ldx #-1+1
+	stx e
+	ldx #$ffff+1
+	stx f
+	ldaa #<1+buf
+	staa g
+	ldaa #1
+	staa h
+	rts
