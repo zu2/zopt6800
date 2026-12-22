@@ -74,6 +74,11 @@ typedef struct {
   bool indexed;
 } Address;
 
+typedef struct {
+  Address addr;
+  int size;
+} MemoryRange;
+
 #define MAX_LOCATIONS 16
 
 typedef struct {
@@ -1299,34 +1304,35 @@ static bool is_stack_address(Address addr, const Registers *regs)
   return addr.indexed && regs->x_sp_known && regs->x_sp_offset + addr.expr.value >= 0;
 }
 
-static int access_size(Opcode op)
+static bool parse_memory_range(const Line *line, MemoryRange *range)
 {
-  switch (op) {
+  if (!parse_location(line, &range->addr)) {
+    return false;
+  }
+
+  switch (line->op) {
   case OP_LDX:
   case OP_STX:
   case OP_LDS:
   case OP_STS:
   case OP_CPX:
-    return 2;
+    range->size = 2;
+    break;
   default:
-    return 1;
+    range->size = 1;
+    break;
   }
+  return true;
 }
 
-static bool may_overlap(const Line *line, Address addr, int size)
+static bool may_overlap(MemoryRange first, MemoryRange second, const Registers *regs)
 {
-  const Registers *regs = &line->before;
-  Address a;
-  if (!parse_location(line, &a)) {
-    return true;
-  }
-
-  a = resolve_address(a, regs);
-  Address b = resolve_address(addr, regs);
+  Address a = resolve_address(first.addr, regs);
+  Address b = resolve_address(second.addr, regs);
   if (same_base(a, b)) {
     // STX _a-1 also writes _a.
-    return (uint16_t)(b.expr.value - a.expr.value) < access_size(line->op)
-        || (uint16_t)(a.expr.value - b.expr.value) < size;
+    return (uint16_t)(b.expr.value - a.expr.value) < first.size
+        || (uint16_t)(a.expr.value - b.expr.value) < second.size;
   }
 
   if ((a.expr.symbol && is_stack_address(b, regs))
@@ -1681,15 +1687,13 @@ static bool has_location(const Register *reg, Address addr)
   return false;
 }
 
-static void add_location(Register *reg, const Line *line)
+static void add_location(Register *reg, Address addr, const Registers *before)
 {
-  Address addr;
-  if (reg->nlocations == MAX_LOCATIONS || !parse_location(line, &addr)
-      || has_location(reg, addr)) {
+  if (reg->nlocations == MAX_LOCATIONS || has_location(reg, addr)) {
     return;
   }
-  if (addr.indexed && line->before.x_sp_known
-      && line->before.x_sp_offset + addr.expr.value < 0) {
+  if (addr.indexed && before->x_sp_known
+      && before->x_sp_offset + addr.expr.value < 0) {
     return;
   }
   reg->locations[reg->nlocations++] = addr;
@@ -1726,17 +1730,47 @@ static void release_stack(Register *reg, const Registers *before)
   reg->nlocations = n;
 }
 
-static void invalidate_store(Register *reg, int size, const Line *store)
+static void invalidate_store(Register *reg, int size, MemoryRange store,
+                             const Registers *before)
 {
   int n = 0;
   for (int i = 0; i < reg->nlocations; i++) {
-    Address loc = reg->locations[i];
-    if (may_overlap(store, loc, size)) {
+    MemoryRange loc = {reg->locations[i], size};
+    if (may_overlap(store, loc, before)) {
       continue;
     }
-    reg->locations[n++] = loc;
+    reg->locations[n++] = loc.addr;
   }
   reg->nlocations = n;
+}
+
+static void store_memory(Registers *regs, const Line *line, const Registers *before)
+{
+  MemoryRange store;
+  if (!parse_memory_range(line, &store)) {
+    regs->a.nlocations = 0;
+    regs->b.nlocations = 0;
+    regs->x.nlocations = 0;
+    return;
+  }
+
+  invalidate_store(&regs->a, 1, store, before);
+  invalidate_store(&regs->b, 1, store, before);
+  invalidate_store(&regs->x, 2, store, before);
+
+  switch (line->op) {
+  case OP_STAA:
+    add_location(&regs->a, store.addr, before);
+    break;
+  case OP_STAB:
+    add_location(&regs->b, store.addr, before);
+    break;
+  case OP_STX:
+    add_location(&regs->x, store.addr, before);
+    break;
+  default:
+    break;
+  }
 }
 
 static bool is_reload(const Line *line);
@@ -1807,9 +1841,7 @@ static void update_registers(Registers *regs, Line *line)
   }
 
   if ((writes & MEM) && !(writes & S)) {
-    invalidate_store(&regs->a, 1, line);
-    invalidate_store(&regs->b, 1, line);
-    invalidate_store(&regs->x, 2, line);
+    store_memory(regs, line, before);
   }
 
   Address addr;
@@ -1880,7 +1912,7 @@ static void update_registers(Registers *regs, Line *line)
       regs->a = before->a;
       regs->ab_equal = before->ab_equal;
     } else {
-      add_location(&regs->a, line);
+      add_location(&regs->a, addr, before);
     }
     break;
   case OP_LDAB:
@@ -1895,24 +1927,15 @@ static void update_registers(Registers *regs, Line *line)
       regs->b = before->b;
       regs->ab_equal = before->ab_equal;
     } else {
-      add_location(&regs->b, line);
+      add_location(&regs->b, addr, before);
     }
-    break;
-  case OP_STAA:
-    add_location(&regs->a, line);
-    break;
-  case OP_STAB:
-    add_location(&regs->b, line);
     break;
   case OP_LDX:
     if (line->mode == IMMEDIATE) {
       record_imm(&regs->x, line);
-    } else if (line->mode != INDEXED) {
-      add_location(&regs->x, line);
+    } else if (line->mode != INDEXED && parse_location(line, &addr)) {
+      add_location(&regs->x, addr, before);
     }
-    break;
-  case OP_STX:
-    add_location(&regs->x, line);
     break;
   default:
     break;
@@ -2144,7 +2167,10 @@ static void record_equal(Registers *regs, const Line *cmp)
   if (cmp->mode == IMMEDIATE) {
     record_imm(reg, cmp);
   } else {
-    add_location(reg, cmp);
+    Address addr;
+    if (parse_location(cmp, &addr)) {
+      add_location(reg, addr, regs);
+    }
   }
 }
 
@@ -2535,16 +2561,11 @@ static bool remove_stack_transfer(Program *prog)
   return false;
 }
 
-static bool same_byte(const Line *line, Address addr)
+static Line *find_transfer_source(Line *load, MemoryRange src, MemoryRange dst)
 {
-  const Registers *regs = &line->before;
-  Address a;
-  return parse_location(line, &a)
-      && same_address(resolve_address(a, regs), resolve_address(addr, regs));
-}
+  const Registers *regs = &load->before;
+  Address from = resolve_address(src.addr, regs);
 
-static Line *find_transfer_source(Line *load, Address src, Address dst)
-{
   for (Line *p = load->prev; p; p = p->prev) {
     const Instruction *ins = &instructions[p->op];
     if (is_register_barrier(p) || p->op == OP_LABEL || ins->flow != NORMAL
@@ -2554,14 +2575,19 @@ static Line *find_transfer_source(Line *load, Address src, Address dst)
     if (p->mode == INHERENT || p->mode == IMMEDIATE) {
       continue;
     }
-    if ((p->op == OP_LDAA || p->op == OP_LDAB || p->op == OP_STAA || p->op == OP_STAB)
-        && same_byte(p, src)) {
-      return p;
-    }
-    if ((ins->write & MEM) && may_overlap(p, src, 1)) {
+
+    MemoryRange range;
+    if (!parse_memory_range(p, &range)) {
       break;
     }
-    if (may_overlap(p, dst, 1)) {
+    if ((p->op == OP_LDAA || p->op == OP_LDAB || p->op == OP_STAA || p->op == OP_STAB)
+        && same_address(resolve_address(range.addr, regs), from)) {
+      return p;
+    }
+    if ((ins->write & MEM) && may_overlap(range, src, regs)) {
+      break;
+    }
+    if (may_overlap(range, dst, regs)) {
       break;
     }
   }
@@ -2579,9 +2605,9 @@ static bool move_transfer(Program *prog)
     if (load->mode == IMMEDIATE || is_register_barrier(load) || is_register_barrier(store)) {
       continue;
     }
-    Address from, to;
-    if (!parse_location(load, &from) || !parse_location(store, &to)
-        || may_overlap(store, from, 1)) {
+    MemoryRange from, to;
+    if (!parse_memory_range(load, &from) || !parse_memory_range(store, &to)
+        || may_overlap(from, to, &load->before)) {
       continue;
     }
     Line *src = find_transfer_source(load, from, to);
