@@ -883,8 +883,8 @@ static void dump(Line *line)
       putchar('|');
       dump_register_mask(ins->write);
       printf("|%s", flows[ins->flow]);
-      if (ins->inverse) {
-        printf("|%s", instructions[ins->inverse].name);
+      if (ins->flow == BXX || ins->flow == JXX) {
+        printf("|%s", instructions[invert_branch(line->op)].name);
       }
     }
     if (line->exported) {
@@ -1050,7 +1050,7 @@ static bool try_invert_branch(Program *prog, Line *line)
     return false;
   }
 
-  line->op = ins->inverse;
+  line->op = invert_branch(line->op);
   line->mnemonic = instructions[line->op].name;
   redirect_jump(line, jump->target);
   assert(line->mode == address_mode(line->op, line->operand));

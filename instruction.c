@@ -25,20 +25,20 @@ const Instruction instructions[OP_COUNT] = {
   [OP_DAA]  = {"daa",  {1,0,0,0,0,0}, {2,0,0,0,0,0}, A | H | C,   A | NZVC, .nz = A},
   [OP_ABA]  = {"aba",  {1,0,0,0,0,0}, {2,0,0,0,0,0}, A | B,       A | HNZVC, .nz = A},
   [OP_BRA]  = {"bra",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, 0,           0, JUMP},
-  [OP_BHI]  = {"bhi",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, C | Z,       0, BXX, OP_BLS},
-  [OP_BLS]  = {"bls",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, C | Z,       0, BXX, OP_BHI},
-  [OP_BCC]  = {"bcc",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, C,           0, BXX, OP_BCS},
-  [OP_BCS]  = {"bcs",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, C,           0, BXX, OP_BCC},
-  [OP_BNE]  = {"bne",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, Z,           0, BXX, OP_BEQ},
-  [OP_BEQ]  = {"beq",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, Z,           0, BXX, OP_BNE},
-  [OP_BVC]  = {"bvc",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, V,           0, BXX, OP_BVS},
-  [OP_BVS]  = {"bvs",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, V,           0, BXX, OP_BVC},
-  [OP_BPL]  = {"bpl",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, N,           0, BXX, OP_BMI},
-  [OP_BMI]  = {"bmi",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, N,           0, BXX, OP_BPL},
-  [OP_BGE]  = {"bge",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, N | V,       0, BXX, OP_BLT},
-  [OP_BLT]  = {"blt",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, N | V,       0, BXX, OP_BGE},
-  [OP_BGT]  = {"bgt",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, N | V | Z,   0, BXX, OP_BLE},
-  [OP_BLE]  = {"ble",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, N | V | Z,   0, BXX, OP_BGT},
+  [OP_BHI]  = {"bhi",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, C | Z,       0, BXX},
+  [OP_BLS]  = {"bls",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, C | Z,       0, BXX},
+  [OP_BCC]  = {"bcc",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, C,           0, BXX},
+  [OP_BCS]  = {"bcs",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, C,           0, BXX},
+  [OP_BNE]  = {"bne",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, Z,           0, BXX},
+  [OP_BEQ]  = {"beq",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, Z,           0, BXX},
+  [OP_BVC]  = {"bvc",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, V,           0, BXX},
+  [OP_BVS]  = {"bvs",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, V,           0, BXX},
+  [OP_BPL]  = {"bpl",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, N,           0, BXX},
+  [OP_BMI]  = {"bmi",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, N,           0, BXX},
+  [OP_BGE]  = {"bge",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, N | V,       0, BXX},
+  [OP_BLT]  = {"blt",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, N | V,       0, BXX},
+  [OP_BGT]  = {"bgt",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, N | V | Z,   0, BXX},
+  [OP_BLE]  = {"ble",  {0,0,0,0,0,2}, {0,0,0,0,0,4}, N | V | Z,   0, BXX},
   [OP_TSX]  = {"tsx",  {1,0,0,0,0,0}, {4,0,0,0,0,0}, S,           X},
   [OP_INS]  = {"ins",  {1,0,0,0,0,0}, {4,0,0,0,0,0}, S,           S},
   [OP_PULA] = {"pula", {1,0,0,0,0,0}, {4,0,0,0,0,0}, S,           A | S},
@@ -114,20 +114,20 @@ const Instruction instructions[OP_COUNT] = {
   [OP_LDX]  = {"ldx",  {0,3,2,2,3,0}, {0,3,4,6,5,0}, 0,           X | NZV, .nz = X, .clear = V},
   [OP_STAB] = {"stab", {0,0,2,2,3,0}, {0,0,4,6,5,0}, B,           NZV | MEM, .nz = B, .clear = V},
   [OP_STX]  = {"stx",  {0,0,2,2,3,0}, {0,0,5,7,6,0}, X,           NZV | MEM, .nz = X, .clear = V},
-  [OP_JHI]  = {"jhi",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, C | Z,       0, JXX, OP_JLS},
-  [OP_JLS]  = {"jls",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, C | Z,       0, JXX, OP_JHI},
-  [OP_JCC]  = {"jcc",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, C,           0, JXX, OP_JCS},
-  [OP_JCS]  = {"jcs",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, C,           0, JXX, OP_JCC},
-  [OP_JNE]  = {"jne",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, Z,           0, JXX, OP_JEQ},
-  [OP_JEQ]  = {"jeq",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, Z,           0, JXX, OP_JNE},
-  [OP_JVC]  = {"jvc",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, V,           0, JXX, OP_JVS},
-  [OP_JVS]  = {"jvs",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, V,           0, JXX, OP_JVC},
-  [OP_JPL]  = {"jpl",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, N,           0, JXX, OP_JMI},
-  [OP_JMI]  = {"jmi",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, N,           0, JXX, OP_JPL},
-  [OP_JGE]  = {"jge",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, N | V,       0, JXX, OP_JLT},
-  [OP_JLT]  = {"jlt",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, N | V,       0, JXX, OP_JGE},
-  [OP_JGT]  = {"jgt",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, N | V | Z,   0, JXX, OP_JLE},
-  [OP_JLE]  = {"jle",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, N | V | Z,   0, JXX, OP_JGT},
+  [OP_JHI]  = {"jhi",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, C | Z,       0, JXX},
+  [OP_JLS]  = {"jls",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, C | Z,       0, JXX},
+  [OP_JCC]  = {"jcc",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, C,           0, JXX},
+  [OP_JCS]  = {"jcs",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, C,           0, JXX},
+  [OP_JNE]  = {"jne",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, Z,           0, JXX},
+  [OP_JEQ]  = {"jeq",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, Z,           0, JXX},
+  [OP_JVC]  = {"jvc",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, V,           0, JXX},
+  [OP_JVS]  = {"jvs",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, V,           0, JXX},
+  [OP_JPL]  = {"jpl",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, N,           0, JXX},
+  [OP_JMI]  = {"jmi",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, N,           0, JXX},
+  [OP_JGE]  = {"jge",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, N | V,       0, JXX},
+  [OP_JLT]  = {"jlt",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, N | V,       0, JXX},
+  [OP_JGT]  = {"jgt",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, N | V | Z,   0, JXX},
+  [OP_JLE]  = {"jle",  {0,0,0,0,0,5}, {0,0,0,0,0,4}, N | V | Z,   0, JXX},
 
   [OP_BYTE]       = {".byte",       .flow = DIRECTIVE},
   [OP_WORD]       = {".word",       .flow = DIRECTIVE},
@@ -148,6 +148,55 @@ const Instruction instructions[OP_COUNT] = {
   [OP_BUFFERS]    = {".buffers",    .flow = DIRECTIVE},
   [OP_SETCPU]     = {".setcpu",     .flow = DIRECTIVE},
 };
+
+static const Opcode *find_branch(Opcode op, int *col)
+{
+  static const Opcode branches[][4] = {
+    // Bxx     !Bxx     Jxx     !Jxx
+    {OP_BHI,  OP_BLS,  OP_JHI,  OP_JLS},  // !bhi -> bls, !jhi -> jls
+    {OP_BCC,  OP_BCS,  OP_JCC,  OP_JCS},
+    {OP_BNE,  OP_BEQ,  OP_JNE,  OP_JEQ},
+    {OP_BVC,  OP_BVS,  OP_JVC,  OP_JVS},
+    {OP_BPL,  OP_BMI,  OP_JPL,  OP_JMI},
+    {OP_BGE,  OP_BLT,  OP_JGE,  OP_JLT},
+    {OP_BGT,  OP_BLE,  OP_JGT,  OP_JLE},
+    {OP_BRA,  OP_NONE, OP_JMP,  OP_NONE},
+  };
+
+  if (op == OP_NONE) {
+    return NULL;
+  }
+  for (size_t i = 0; i < sizeof(branches) / sizeof(branches[0]); i++) {
+    for (int j = 0; j < 4; j++) {
+      if (branches[i][j] == op) {
+        *col = j;
+        return branches[i];
+      }
+    }
+  }
+  return NULL;
+}
+
+Opcode invert_branch(Opcode op)
+{
+  int col;
+  const Opcode *row = find_branch(op, &col);
+  return row ? row[col ^ 1] : OP_NONE;
+}
+
+Opcode to_short_branch(Opcode op)
+{
+  int col;
+  const Opcode *row = find_branch(op, &col);
+  return row ? row[col & ~2] : OP_NONE;
+}
+
+Opcode to_long_branch(Opcode op)
+{
+  int col;
+  const Opcode *row = find_branch(op, &col);
+  return row ? row[col | 2] : OP_NONE;
+}
 
 Opcode lookup_opcode(const char *name)
 {

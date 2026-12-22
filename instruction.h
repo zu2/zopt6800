@@ -181,13 +181,15 @@ typedef struct {
   int read;
   int write;
   Flow flow;
-  Opcode inverse;
   int clear;  // CCR bits always cleared
   int set;    // CCR bits always set
   int nz;     // Registers matching N or Z when written
 } Instruction;
 
 extern const Instruction instructions[OP_COUNT];
+Opcode invert_branch(Opcode op);
+Opcode to_short_branch(Opcode op);
+Opcode to_long_branch(Opcode op);
 Opcode lookup_opcode(const char *name);
 AddrMode address_mode(Opcode op, const char *operand);
 
