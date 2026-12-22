@@ -1773,7 +1773,7 @@ static void store_memory(Registers *regs, const Line *line, const Registers *bef
   }
 }
 
-static bool is_reload(const Line *line);
+static bool is_reload(const Line *line, const Registers *regs);
 
 static bool is_cpx_zero(const Line *line)
 {
@@ -1797,9 +1797,9 @@ static void record_imm(Register *reg, const Line *line)
   }
 }
 
-static void update_registers(Registers *regs, Line *line)
+static int execute(Registers *regs, const Line *line)
 {
-  const Registers *before = &line->before;
+  const Registers before = *regs;
   const Instruction *ins = &instructions[line->op];
   int writes = ins->write;
   regs->n_regs &= ~writes;
@@ -1835,13 +1835,13 @@ static void update_registers(Registers *regs, Line *line)
   }
 
   if (line->op == OP_INS || line->op == OP_PULA || line->op == OP_PULB) {
-    release_stack(&regs->a, before);
-    release_stack(&regs->b, before);
-    release_stack(&regs->x, before);
+    release_stack(&regs->a, &before);
+    release_stack(&regs->b, &before);
+    release_stack(&regs->x, &before);
   }
 
   if ((writes & MEM) && !(writes & S)) {
-    store_memory(regs, line, before);
+    store_memory(regs, line, &before);
   }
 
   Address addr;
@@ -1854,11 +1854,11 @@ static void update_registers(Registers *regs, Line *line)
     }
     break;
   case OP_TAB:
-    regs->b = before->a;
+    regs->b = before.a;
     regs->ab_equal = true;
     break;
   case OP_TBA:
-    regs->a = before->b;
+    regs->a = before.b;
     regs->ab_equal = true;
     break;
   case OP_TSX:
@@ -1870,18 +1870,18 @@ static void update_registers(Registers *regs, Line *line)
   case OP_DES:
   case OP_PSHA:
   case OP_PSHB:
-    if (before->x_sp_known && before->x_sp_offset < INT16_MAX) {
+    if (before.x_sp_known && before.x_sp_offset < INT16_MAX) {
       regs->x_sp_known = true;
-      regs->x_sp_offset = before->x_sp_offset + 1;
+      regs->x_sp_offset = before.x_sp_offset + 1;
     }
     break;
   case OP_DEX:
   case OP_INS:
   case OP_PULA:
   case OP_PULB:
-    if (before->x_sp_known && before->x_sp_offset > INT16_MIN) {
+    if (before.x_sp_known && before.x_sp_offset > INT16_MIN) {
       regs->x_sp_known = true;
-      regs->x_sp_offset = before->x_sp_offset - 1;
+      regs->x_sp_offset = before.x_sp_offset - 1;
     }
     break;
   case OP_CLRA:
@@ -1892,27 +1892,27 @@ static void update_registers(Registers *regs, Line *line)
     break;
   case OP_INCA:
   case OP_DECA:
-    regs->a.value_known = before->a.value_known;
-    regs->a.value = (uint8_t)(before->a.value + (line->op == OP_INCA ? 1 : -1));
+    regs->a.value_known = before.a.value_known;
+    regs->a.value = (uint8_t)(before.a.value + (line->op == OP_INCA ? 1 : -1));
     break;
   case OP_INCB:
   case OP_DECB:
-    regs->b.value_known = before->b.value_known;
-    regs->b.value = (uint8_t)(before->b.value + (line->op == OP_INCB ? 1 : -1));
+    regs->b.value_known = before.b.value_known;
+    regs->b.value = (uint8_t)(before.b.value + (line->op == OP_INCB ? 1 : -1));
     break;
   case OP_LDAA:
     if (line->mode == IMMEDIATE) {
       record_imm(&regs->a, line);
     } else if (!parse_location(line, &addr)) {
       break;
-    } else if (has_location(&before->b, addr)) {
-      regs->a = before->b;
+    } else if (has_location(&before.b, addr)) {
+      regs->a = before.b;
       regs->ab_equal = true;
-    } else if (has_location(&before->a, addr)) {
-      regs->a = before->a;
-      regs->ab_equal = before->ab_equal;
+    } else if (has_location(&before.a, addr)) {
+      regs->a = before.a;
+      regs->ab_equal = before.ab_equal;
     } else {
-      add_location(&regs->a, addr, before);
+      add_location(&regs->a, addr, &before);
     }
     break;
   case OP_LDAB:
@@ -1920,21 +1920,21 @@ static void update_registers(Registers *regs, Line *line)
       record_imm(&regs->b, line);
     } else if (!parse_location(line, &addr)) {
       break;
-    } else if (has_location(&before->a, addr)) {
-      regs->b = before->a;
+    } else if (has_location(&before.a, addr)) {
+      regs->b = before.a;
       regs->ab_equal = true;
-    } else if (has_location(&before->b, addr)) {
-      regs->b = before->b;
-      regs->ab_equal = before->ab_equal;
+    } else if (has_location(&before.b, addr)) {
+      regs->b = before.b;
+      regs->ab_equal = before.ab_equal;
     } else {
-      add_location(&regs->b, addr, before);
+      add_location(&regs->b, addr, &before);
     }
     break;
   case OP_LDX:
     if (line->mode == IMMEDIATE) {
       record_imm(&regs->x, line);
     } else if (line->mode != INDEXED && parse_location(line, &addr)) {
-      add_location(&regs->x, addr, before);
+      add_location(&regs->x, addr, &before);
     }
     break;
   default:
@@ -1942,25 +1942,25 @@ static void update_registers(Registers *regs, Line *line)
   }
 
   int changes = writes;
-  if (is_reload(line)) {
+  if (is_reload(line, &before)) {
     changes &= ~(A | B | X);
   }
-  if (before->ab_equal && (line->op == OP_TAB || line->op == OP_TBA)) {
+  if (before.ab_equal && (line->op == OP_TAB || line->op == OP_TBA)) {
     changes &= ~(A | B);
   }
-  if (line->op == OP_TXS && x_is_sp_plus_1(before)) {
+  if (line->op == OP_TXS && x_is_sp_plus_1(&before)) {
     changes &= ~S;
   }
 
-  changes &= ~(before->clear_flags & regs->clear_flags);
-  changes &= ~(before->set_flags & regs->set_flags);
-  if (before->n_regs & regs->n_regs & ~changes) {
+  changes &= ~(before.clear_flags & regs->clear_flags);
+  changes &= ~(before.set_flags & regs->set_flags);
+  if (before.n_regs & regs->n_regs & ~changes) {
     changes &= ~N;
   }
-  if (before->z_regs & regs->z_regs & ~changes) {
+  if (before.z_regs & regs->z_regs & ~changes) {
     changes &= ~Z;
   }
-  line->changes = changes;
+  return changes;
 }
 
 static bool merge_register(Register *reg, const Register *src)
@@ -2221,7 +2221,7 @@ static bool analyze_block(Block *block)
     } else if (line->op == OP_LABEL) {
       line->changes = 0;
     } else {
-      update_registers(&regs, line);
+      line->changes = execute(&regs, line);
     }
   }
 
@@ -2272,9 +2272,8 @@ static void analyze_program(Line *head)
 }
 
 // Check the register value only. The caller checks the flags.
-static bool is_reload(const Line *line)
+static bool is_reload(const Line *line, const Registers *regs)
 {
-  const Registers *regs = &line->before;
   const Register *reg;
   switch (line->op) {
   case OP_TSX:
