@@ -1430,7 +1430,7 @@ static bool remove_unused_labels(Program *prog)
 static bool try_merge_compare(Program *prog, Line *branch)
 {
   Flow flow = instructions[branch->op].flow;
-  if ((flow != BXX && flow != JXX) || !branch->target) {
+  if (flow != BXX && flow != JXX) {
     return false;
   }
 
@@ -1439,14 +1439,22 @@ static bool try_merge_compare(Program *prog, Line *branch)
   if (!cmp || !op || cmp->locked || op->locked || cmp->unsupported || op->unsupported) {
     return false;
   }
-  if (cmp->mode != IMMEDIATE || op->mode != IMMEDIATE) {
-    return false;
-  }
   if (!strncmp(cmp->comment, ";@", 2) || !strncmp(branch->comment, ";@", 2)
       || !strncmp(op->comment, ";@", 2)) {
     return false;
   }
 
+  if (cmp->op == op->op
+      && (cmp->op == OP_CMPA || cmp->op == OP_CMPB || cmp->op == OP_CPX
+          || cmp->op == OP_BITA || cmp->op == OP_BITB)
+      && !strpbrk(cmp->operand, ".*") && !strcmp(cmp->operand, op->operand)) {
+    remove_instruction(prog, op);
+    return true;
+  }
+
+  if (!branch->target || cmp->mode != IMMEDIATE || op->mode != IMMEDIATE) {
+    return false;
+  }
   if (!((cmp->op == OP_CMPA && op->op == OP_SUBA)
         || (cmp->op == OP_CMPB && op->op == OP_SUBB)
         || (cmp->op == OP_BITA && op->op == OP_ANDA)

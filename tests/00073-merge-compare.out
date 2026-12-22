@@ -49,3 +49,21 @@ live:
 reload:
 	ldaa	value
 	rts
+
+	cmpa	@tmp
+	bne	done
+	ldab	value
+	cmpb	#7
+	jcs	done
+	jne	done
+	cpx	ptr
+	beq	done
+	bita	2,x
+	jeq	done
+	bitb	#8
+	jne	external
+	cmpb	#1
+	bne	done
+	cmpb	#2
+done:
+	rts
