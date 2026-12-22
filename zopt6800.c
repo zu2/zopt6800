@@ -1210,77 +1210,81 @@ static bool registers_dead(Line *line, int regs, int *remaining)
 }
 
 typedef struct {
-  const char *base;
+  const char *symbol;
   size_t len;
-  int offset;
+  uint16_t value;
+} Expr;
+
+static const char *parse_expr(const char *p, Expr *expr);
+
+typedef struct {
+  Expr expr;
+  bool indexed;
 } Address;
 
-static Address parse_address(const char *operand)
+static bool parse_address(const Line *line, Address *addr)
 {
-  const Address unknown = {.offset = -1};
-  Address addr = {0};
-  const char *p = operand;
-  if (!isdigit((unsigned char)*p)) {
-    if (*p == '@') {
-      p++;
-    }
-    addr.base = p;
-    p = skip_symbol((char *)p);
-    if (p == addr.base) {
-      return unknown;
-    }
-    addr.len = p - addr.base;
-    if (!*p) {
-      return addr;
-    }
-    if (*p++ != '+') {
-      return unknown;
-    }
+  const char *p = line->operand;
+  addr->indexed = line->mode == INDEXED;
+  if (!addr->indexed && line->mode != DIRECT && line->mode != EXTENDED) {
+    return false;
+  }
+  if (line->mode == DIRECT && *p == '@') {
+    p++;
   }
 
-  if (!isdigit((unsigned char)*p) || (*p == '0' && isdigit((unsigned char)p[1]))) {
-    return unknown;
+  const char *end = parse_expr(p, &addr->expr);
+  if (!end) {
+    return false;
   }
-  char *end;
-  long offset = strtol(p, &end, 10);
-  if (addr.base) {
-    if (*end || offset > UINT16_MAX) {
-      return unknown;
-    }
-  } else if (offset > 255 || strcasecmp(end, ",x")) {
-    return unknown;
+  if (addr->indexed) {
+    return !addr->expr.symbol && addr->expr.value <= 255 && !strcasecmp(end, ",x");
   }
-  addr.offset = offset;
-  return addr;
+  return !*end;
 }
 
-static Address resolve_address(const Line *line, const Registers *regs)
+static bool parse_location(const Line *line, Address *addr)
 {
-  Address addr = parse_address(line->operand);
-  if (addr.offset < 0) {
-    return addr;
+  // Leave numeric absolute addresses alone.
+  return parse_address(line, addr) && (addr->indexed || addr->expr.symbol);
+}
+
+static bool resolve_address(const Line *line, const Registers *regs, Address *addr)
+{
+  if (!parse_location(line, addr)) {
+    return false;
+  }
+  if (!addr->indexed) {
+    return true;
   }
 
-  if (line->mode == INDEXED && regs->x.imm_text) {
-    Address x = parse_address(regs->x.imm_text + 1);
-    if (x.offset >= 0 && x.base) {
-      x.offset += addr.offset;
-      addr = x;
+  // LDX #_a-1, LDAB 1,X -> _a
+  if (regs->x.imm_text) {
+    Expr x;
+    const char *end = parse_expr(regs->x.imm_text + 1, &x);
+    if (end && !*end) {
+      x.value += addr->expr.value;
+      addr->expr = x;
+      addr->indexed = false;
+      return true;
     }
   }
-
-  if (addr.offset >= UINT16_MAX) {
-    return (Address){.offset = -1};
+  if (regs->x.value_known) {
+    addr->expr.value += regs->x.value;
+    addr->indexed = false;
   }
-  return addr;
+  return true;
 }
 
 static bool same_base(Address a, Address b)
 {
-  if (!a.base || !b.base) {
-    return a.base == b.base;
+  if (a.indexed != b.indexed) {
+    return false;
   }
-  return a.len == b.len && !memcmp(a.base, b.base, a.len);
+  if (!a.expr.symbol || !b.expr.symbol) {
+    return a.expr.symbol == b.expr.symbol;
+  }
+  return a.expr.len == b.expr.len && !memcmp(a.expr.symbol, b.expr.symbol, a.expr.len);
 }
 
 static bool x_is_sp_plus_1(const Registers *regs)
@@ -1291,38 +1295,33 @@ static bool x_is_sp_plus_1(const Registers *regs)
 static bool may_overlap(const Line *store, const Line *loc)
 {
   const Registers *regs = &store->before;
-  Address a = resolve_address(store, regs);
-  Address b = resolve_address(loc, regs);
-  if (a.offset < 0 || b.offset < 0) {
+  Address a, b;
+  if (!resolve_address(store, regs, &a) || !resolve_address(loc, regs, &b)) {
     return true;
   }
 
   if (same_base(a, b)) {
     int store_size = (store->op == OP_STX || store->op == OP_STS) ? 2 : 1;
     int loc_size = (loc->op == OP_LDX || loc->op == OP_STX || loc->op == OP_CPX) ? 2 : 1;
-    return a.offset < b.offset + loc_size && b.offset < a.offset + store_size;
+    // STX _a-1 also writes _a.
+    return (uint16_t)(b.expr.value - a.expr.value) < store_size
+        || (uint16_t)(a.expr.value - b.expr.value) < loc_size;
   }
 
-  if (!a.base || !b.base) {
+  if (a.indexed || b.indexed) {
     if (x_is_sp_plus_1(regs) && (store->mode == DIRECT || loc->mode == DIRECT)) {
       return false;
     }
     return true;
   }
 
-  if (!noalias_prefix) {
+  if (!a.expr.symbol || !b.expr.symbol || !noalias_prefix) {
     return true;
   }
   size_t len = strlen(noalias_prefix);
-  return strncmp(a.base, noalias_prefix, len)
-      && strncmp(b.base, noalias_prefix, len);
+  return strncmp(a.expr.symbol, noalias_prefix, len)
+      && strncmp(b.expr.symbol, noalias_prefix, len);
 }
-
-typedef struct {
-  const char *symbol;
-  size_t len;
-  uint16_t value;
-} Expr;
 
 // $ff81+5+_a -> _a + $ff86
 // Return the first character after the expression, or NULL on error.
@@ -1665,12 +1664,13 @@ static bool has_location(const Register *reg, const Line *line)
 
 static void add_location(Register *reg, const Line *line)
 {
-  Address addr = parse_address(line->operand);
-  if (reg->nlocations == MAX_LOCATIONS || addr.offset < 0 || has_location(reg, line)) {
+  Address addr;
+  if (reg->nlocations == MAX_LOCATIONS || !parse_location(line, &addr)
+      || has_location(reg, line)) {
     return;
   }
-  if (line->mode == INDEXED && line->before.x_sp_known
-      && line->before.x_sp_offset + addr.offset < 0) {
+  if (addr.indexed && line->before.x_sp_known
+      && line->before.x_sp_offset + addr.expr.value < 0) {
     return;
   }
   reg->locations[reg->nlocations++] = line;
@@ -1686,9 +1686,10 @@ static void invalidate_locations(Register *reg, const Line *line)
       continue;
     }
     if ((writes & S) && loc->mode == INDEXED) {
+      Address addr;
       // INS and PUL release the byte at the old SP + 1.
       if (line->op == OP_LDS || !line->before.x_sp_known
-          || line->before.x_sp_offset + parse_address(loc->operand).offset <= 0) {
+          || !parse_address(loc, &addr) || line->before.x_sp_offset + addr.expr.value <= 0) {
         continue;
       }
     }
@@ -2473,9 +2474,9 @@ static bool remove_stack_transfer(Program *prog)
 static bool same_byte(const Line *src, const Line *load)
 {
   const Registers *regs = &load->before;
-  Address a = resolve_address(src, regs);
-  Address b = resolve_address(load, regs);
-  return a.offset >= 0 && a.offset == b.offset && same_base(a, b);
+  Address a, b;
+  return resolve_address(src, regs, &a) && resolve_address(load, regs, &b)
+      && same_base(a, b) && a.expr.value == b.expr.value;
 }
 
 static Line *find_transfer_source(Line *load, Line *store)
