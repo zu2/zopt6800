@@ -10,7 +10,7 @@ L1:
 L2:
 	tsx
 	beq L3
-	bcs L3
+	bmi L3
 	psha
 L3:
 	tsx

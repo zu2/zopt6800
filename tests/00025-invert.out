@@ -1,10 +1,9 @@
 	ldx	ptr
 	jeq	End
-	jge	End	; test
-	; jump
-	beq	L3
-	jmp	End
-L3:
+	; test
+	jge	End	; jump
+	jne	End
+	nop
 	jeq	L4
 	jmp	End,x
 L4:

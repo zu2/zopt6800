@@ -2,7 +2,6 @@
 Ret:
 	rts
 Test:
-	jne	End
 	bra	End
 	; dead
 	nop

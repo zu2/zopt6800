@@ -6,7 +6,8 @@ L1:     jlt L2 ; test
         jmp End ; jump
 L2:     beq L3
         jmp End
-L3:     jeq L4
+L3:     nop
+        jeq L4
         jmp End,x
 L4:     jeq L5
         jmp external

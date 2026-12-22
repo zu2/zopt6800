@@ -1032,29 +1032,108 @@ static bool resolve_jump_chains(Program *prog)
   return changed;
 }
 
-static bool try_invert_branch(Program *prog, Line *line)
+static bool is_branch_in_range(const Line *line);
+
+static Opcode or_branch_conditions(Opcode lhs, Opcode rhs)
 {
-  const Instruction *ins = &instructions[line->op];
-  if (ins->flow != JXX || !line->target) {
+  static const struct {
+    Opcode a, b, result;
+  } rules[] = {
+    // unsigned
+    // (x < y) || (x == y) -> x <= y
+    {OP_BCS, OP_BEQ, OP_BLS},
+    {OP_BCS, OP_BLS, OP_BLS},
+    {OP_BEQ, OP_BLS, OP_BLS},
+    {OP_BCC, OP_BHI, OP_BCC},
+    {OP_BNE, OP_BHI, OP_BNE},
+    {OP_BCC, OP_BLS, OP_BRA},
+    {OP_BNE, OP_BLS, OP_BRA},
+
+    // signed
+    {OP_BLT, OP_BEQ, OP_BLE},
+    {OP_BLT, OP_BLE, OP_BLE},
+    {OP_BEQ, OP_BLE, OP_BLE},
+    {OP_BGE, OP_BGT, OP_BGE},
+    {OP_BNE, OP_BGT, OP_BNE},
+    {OP_BGE, OP_BLE, OP_BRA},
+    {OP_BNE, OP_BLE, OP_BRA},
+  };
+
+  if (lhs == rhs) {
+    return lhs;
+  }
+  if (lhs == OP_BRA || rhs == OP_BRA || lhs == invert_branch(rhs)) {
+    return OP_BRA;
+  }
+  for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
+    Opcode a = rules[i].a;
+    Opcode b = rules[i].b;
+    if ((lhs == a && rhs == b) || (lhs == b && rhs == a)) {
+      return rules[i].result;
+    }
+  }
+  return OP_NONE;
+}
+
+static bool try_merge_branches(Program *prog, Line *second)
+{
+  Line *first = second->prev;
+  if (!second->target || !first || !first->target
+      || first->locked || first->unsupported
+      || !strncmp(first->comment, ";@", 2) || !strncmp(second->comment, ";@", 2)) {
+    return false;
+  }
+  Flow flow = instructions[first->op].flow;
+  if (flow != BXX && flow != JXX) {
     return false;
   }
 
-  Line *jump = line->next;
-  if (!jump || jump->locked || jump->unsupported) {
-    return false;
-  }
-  if (jump->op != OP_JMP || !jump->target) {
-    return false;
-  }
-  if (jump->next != line->target || !strncmp(jump->comment, ";@", 2)) {
-    return false;
+  bool long_form = instructions[second->op].flow == JXX || second->op == OP_JMP;
+  Opcode p = to_short_branch(first->op);
+  Opcode q = to_short_branch(second->op);
+  Opcode op;
+  if (first->target == second->target) {
+    op = or_branch_conditions(p, q);
+    if (op == OP_NONE) {
+      return false;
+    }
+  } else if (first->target == second->next) {
+    // !p && q == !(p || !q)
+    Opcode skip = q == OP_BRA ? p : or_branch_conditions(p, invert_branch(q));
+    if (skip == OP_NONE) {
+      return false;
+    }
+    if (skip == OP_BRA) {
+      remove_instruction(prog, first);
+      remove_instruction(prog, second);
+      return true;
+    }
+    op = invert_branch(skip);
+  } else {
+    if (q == OP_BRA) {
+      return false;
+    }
+    op = or_branch_conditions(p, q);
+    if (op == p) {
+      remove_instruction(prog, second);
+      return true;
+    }
+    // JMP may be one byte longer than Jxx.
+    if (op != OP_BRA || (long_form && !is_branch_in_range(second))) {
+      return false;
+    }
+    second->op = OP_BRA;
+    second->mnemonic = instructions[OP_BRA].name;
+    return true;
   }
 
-  line->op = invert_branch(line->op);
-  line->mnemonic = instructions[line->op].name;
-  redirect_jump(line, jump->target);
-  assert(line->mode == address_mode(line->op, line->operand));
-  remove_instruction(prog, jump);
+  if (long_form) {
+    op = to_long_branch(op);
+  }
+  second->op = op;
+  second->mnemonic = instructions[op].name;
+  second->mode = address_mode(op, second->operand);
+  remove_instruction(prog, first);
   return true;
 }
 
@@ -1488,17 +1567,20 @@ static bool simplify_branches(Program *prog)
     changed = true;
   }
 
-  for (Line *line = prog->head; line; line = line->next) {
+  Line *next;
+  for (Line *line = prog->head; line; line = next) {
     if (line->locked || line->unsupported) {
+      next = line->next;
       continue;
     }
     if (try_merge_compare(prog, line)) {
       changed = true;
     }
-    if (try_invert_branch(prog, line)) {
+    while (try_remove_unreachable(prog, line)) {
       changed = true;
     }
-    while (try_remove_unreachable(prog, line)) {
+    next = line->next;
+    if (try_merge_branches(prog, line)) {
       changed = true;
     }
   }
@@ -2218,6 +2300,13 @@ static bool fits_in_bytes(const Line *first, const Line *end, int limit)
   return true;
 }
 
+static bool is_branch_in_range(const Line *line)
+{
+  // A backward displacement includes the two bytes of BRA itself.
+  return fits_in_bytes(line->next, line->target, 127)
+      || fits_in_bytes(line->target, line, 126);
+}
+
 static void shorten_jumps(Program *prog)
 {
   bool changed;
@@ -2228,9 +2317,7 @@ static void shorten_jumps(Program *prog)
           || is_register_barrier(line) || is_register_barrier(line->target)) {
         continue;
       }
-      // A backward displacement includes the two bytes of BRA itself.
-      if (fits_in_bytes(line->next, line->target, 127)
-          || fits_in_bytes(line->target, line, 126)) {
+      if (is_branch_in_range(line)) {
         line->op = OP_BRA;
         line->mnemonic = instructions[OP_BRA].name;
         line->mode = RELATIVE;

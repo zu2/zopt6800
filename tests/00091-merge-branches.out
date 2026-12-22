@@ -1,0 +1,33 @@
+	cmpb	#10
+	bls	End
+	nop
+	jle	End
+	nop
+	jhi	End
+	nop
+	bgt	End
+	nop
+	bne	End
+	nop
+	bcs	End
+	bhi	End
+	nop
+	nop
+	bls	B
+	nop
+B:
+	nop
+	bcc	C
+	jcs	End
+	.byte	0
+C:
+	nop
+	bcc	D
+	bra	C
+	; dead
+D:
+	nop
+	bra	End
+	.byte	0
+End:
+	rts
