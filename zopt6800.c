@@ -1292,6 +1292,11 @@ static bool x_is_sp_plus_1(const Registers *regs)
   return regs->x_sp_known && regs->x_sp_offset == 0;
 }
 
+static bool is_stack_address(Address addr, const Registers *regs)
+{
+  return addr.indexed && regs->x_sp_known && regs->x_sp_offset + addr.expr.value >= 0;
+}
+
 static bool may_overlap(const Line *store, const Line *loc)
 {
   const Registers *regs = &store->before;
@@ -1308,11 +1313,9 @@ static bool may_overlap(const Line *store, const Line *loc)
         || (uint16_t)(a.expr.value - b.expr.value) < loc_size;
   }
 
-  if (a.indexed || b.indexed) {
-    if (x_is_sp_plus_1(regs) && (store->mode == DIRECT || loc->mode == DIRECT)) {
-      return false;
-    }
-    return true;
+  if ((a.expr.symbol && is_stack_address(b, regs))
+      || (b.expr.symbol && is_stack_address(a, regs))) {
+    return false;
   }
 
   if (!a.expr.symbol || !b.expr.symbol || !noalias_prefix) {
