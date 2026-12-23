@@ -25,7 +25,6 @@ L3:
 	rts
 Loop:
 	ldab	value
-	tstb
 Again:
 	bne	Again
 	eorb	#1

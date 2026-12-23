@@ -105,6 +105,7 @@ struct Line {
   bool reached;  // Label reached by register analysis
   Registers before;
   int changes;  // Registers and memory that may change during execution
+  int live;  // Registers and flags live after execution
   Line *prev;
   Line *next;
   int lineno;
@@ -1157,6 +1158,24 @@ static bool try_remove_unreachable(Program *prog, Line *line)
   return true;
 }
 
+static int live_at_call_or_return(const Line *line)
+{
+  int regs = ALL & ~CCR;
+  if (line->op == OP_RTS) {
+    return regs | (return_flags & CCR);
+  }
+  if (instructions[line->op].flow != CALL || line->mode == INDEXED
+      || !*line->operand || *skip_symbol(line->operand)) {
+    return ALL;
+  }
+  for (CallFlags *c = calls; c; c = c->next) {
+    if (!strcmp(c->name, line->operand)) {
+      return regs | c->flags;
+    }
+  }
+  return regs | (default_flags & CCR);
+}
+
 // Both paths share the limit, but each has its own set of registers.
 static bool registers_dead(Line *line, int regs, int *remaining)
 {
@@ -1166,23 +1185,10 @@ static bool registers_dead(Line *line, int regs, int *remaining)
       return false;
     }
 
-    Flow flow = instructions[line->op].flow;
-    if ((flow == CALL || flow == RETURN) && (regs & ~CCR)) {
-      return false;
-    }
-    switch (flow) {
+    switch (instructions[line->op].flow) {
     case CALL:
-      if (line->mode == INDEXED || !*line->operand || *skip_symbol(line->operand)) {
-        return false;
-      }
-      for (CallFlags *c = calls; c; c = c->next) {
-        if (!strcmp(c->name, line->operand)) {
-          return !(c->flags & regs);
-        }
-      }
-      return !(default_flags & regs);
     case RETURN:
-      return line->op == OP_RTS && !(return_flags & regs);
+      return !(live_at_call_or_return(line) & regs);
     case NORMAL:
       regs &= ~instructions[line->op].write;
       if (!regs) {
@@ -2135,6 +2141,49 @@ static void analyze_registers(Line *head)
   }
 }
 
+static bool analyze_liveness_lines(Line *tail)
+{
+  int live = ALL;
+  bool changed = false;
+
+  for (Line *line = tail; line; line = line->prev) {
+    const Instruction *ins = &instructions[line->op];
+    bool barrier = is_register_barrier(line) || ins->flow == INTERRUPT;
+    if (barrier || ins->flow == RETURN) {
+      live = ALL;
+    } else if (ins->flow == JUMP) {
+      live = line->target ? line->target->live : ALL;
+    } else if (ins->flow == BXX || ins->flow == JXX) {
+      live |= line->target ? line->target->live : ALL;
+    }
+    if (line->op == OP_LABEL && line->live != live) {
+      changed = true;
+    }
+    line->live = live;
+
+    if (barrier) {
+      continue;
+    }
+    if (ins->flow == CALL || ins->flow == RETURN) {
+      live = live_at_call_or_return(line);
+    } else {
+      live = registers_read(line) | (live & ~ins->write);
+    }
+  }
+  return changed;
+}
+
+static void analyze_liveness(Line *tail)
+{
+  for (Line *line = tail; line; line = line->prev) {
+    line->live = 0;
+  }
+
+  while (analyze_liveness_lines(tail)) {
+    // Repeat until label inputs stop changing.
+  }
+}
+
 // Check the register value only. The caller checks the flags.
 static bool is_reload(const Line *line, const Registers *regs)
 {
@@ -2205,11 +2254,11 @@ static Line *find_redundant_instruction(Program *prog)
       continue;
     }
 
-    if (line->changes) {
-      int remaining = options.flag_liveness_limit;
-      if (!registers_dead(line->next, line->changes, &remaining)) {
-        continue;
-      }
+    if (line->changes & line->live) {
+      continue;
+    }
+    if (line->changes && !options.flag_liveness_limit) {
+      continue;
     }
     return line;
   }
@@ -2522,6 +2571,7 @@ static void optimize(Program *prog)
       }
     }
 
+    analyze_liveness(prog->tail);
     Line *line = find_redundant_instruction(prog);
     if (line) {
       remove_instruction(prog, line);
