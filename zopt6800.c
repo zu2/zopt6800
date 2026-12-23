@@ -2306,13 +2306,9 @@ static bool is_reload(const Line *line, const Registers *regs)
   return reg->imm_text && !strcmp(reg->imm_text, line->operand);
 }
 
-static bool remove_redundant_instructions(Program *prog)
+static Line *find_redundant_instruction(Program *prog)
 {
-  bool changed = false;
-  int ccr_dirty = 0;
-  Line *next;
-  for (Line *line = prog->head; line; line = next) {
-    next = line->next;
+  for (Line *line = prog->head; line; line = line->next) {
     if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
       continue;
     }
@@ -2345,19 +2341,15 @@ static bool remove_redundant_instructions(Program *prog)
       continue;
     }
 
-    int flags_to_check = line->changes | (instructions[line->op].write & ccr_dirty);
-    if (flags_to_check) {
+    if (line->changes) {
       int remaining = options.flag_liveness_limit;
-      if (!registers_dead(next, flags_to_check, &remaining)) {
+      if (!registers_dead(line->next, line->changes, &remaining)) {
         continue;
       }
-      // This removal can change the CCR at later instructions and loop entries.
-      ccr_dirty |= flags_to_check;
     }
-    remove_instruction(prog, line);
-    changed = true;
+    return line;
   }
-  return changed;
+  return NULL;
 }
 
 static void dump_register_state(const Line *line)
@@ -2657,7 +2649,9 @@ static void optimize(Program *prog)
       continue;
     }
 
-    if (remove_redundant_instructions(prog)) {
+    Line *line = find_redundant_instruction(prog);
+    if (line) {
+      remove_instruction(prog, line);
       continue;
     }
     if (remove_stack_transfer(prog)) {
