@@ -1788,6 +1788,10 @@ static void record_imm(Register *reg, const Line *line)
 
 static int execute(Registers *regs, const Line *line)
 {
+  if (line->op == OP_TSX && x_is_sp_plus_1(regs)) {
+    return 0;
+  }
+
   const Registers before = *regs;
   const Instruction *ins = &instructions[line->op];
   int writes = ins->write;
@@ -2191,8 +2195,6 @@ static bool is_reload(const Line *line, const Registers *regs)
 {
   const Register *reg;
   switch (line->op) {
-  case OP_TSX:
-    return x_is_sp_plus_1(regs);
   case OP_CLRA:
     return regs->a.value_known && regs->a.value == 0;
   case OP_CLRB:

@@ -21,3 +21,15 @@ L3:
 L4:
 	clra
 	rts
+
+	tsx
+	stab 0,x
+	cmpb #3
+	tsx
+	ldab 0,x
+	tstb
+	jpl L5
+	clrb
+L5:
+	clra
+	rts
