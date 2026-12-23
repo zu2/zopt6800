@@ -1516,8 +1516,7 @@ static void shorten_immediate(Line *line)
     if (rules[i].op != line->op || rules[i].value != imm.value) {
       continue;
     }
-    int remaining = options.flag_liveness_limit;
-    if (registers_dead(line->next, rules[i].flags, &remaining)) {
+    if (!(line->live & rules[i].flags)) {
       op = rules[i].replacement;
     }
     break;
@@ -1657,8 +1656,7 @@ static bool remove_dead_writes(Program *prog)
       continue;
     }
 
-    int remaining = options.flag_liveness_limit;
-    if (registers_dead(line->next, instructions[line->op].write, &remaining)) {
+    if (!(line->live & instructions[line->op].write)) {
       remove_instruction(prog, line);
       changed = true;
     }
@@ -2585,8 +2583,7 @@ static bool move_transfer(Program *prog)
     if (!src) {
       continue;
     }
-    int remaining = options.flag_liveness_limit;
-    if (!registers_dead(store->next, instructions[load->op].write, &remaining)) {
+    if (store->live & instructions[load->op].write) {
       continue;
     }
     if (src->op == OP_LDAA || src->op == OP_STAA) {
