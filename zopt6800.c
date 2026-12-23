@@ -11,8 +11,6 @@
 #include <strings.h>
 #include "instruction.h"
 
-#define MAX_FLAG_LIVENESS_LIMIT 128
-
 typedef enum {
   MODE_OPTIMIZE,
   MODE_DUMP,
@@ -22,37 +20,26 @@ typedef enum {
 typedef struct {
   Mode mode;
   int move_tsx;
-  int flag_liveness_limit;
 } Options;
 
 static Options options = {
   .mode = MODE_OPTIMIZE,
   .move_tsx = 1,
-  .flag_liveness_limit = MAX_FLAG_LIVENESS_LIMIT,
 };
 
 static Options command_options = {
   .move_tsx = -1,
-  .flag_liveness_limit = -1,
 };
 
 static bool set_option(Options *opts, const char *name, const char *value)
 {
-  if (!strcmp(name, "move-tsx")) {
-    if (!strcmp(value, "on")) {
-      opts->move_tsx = 1;
-    } else if (!strcmp(value, "off")) {
-      opts->move_tsx = 0;
-    } else {
-      return false;
-    }
-  } else if (!strcmp(name, "flag-liveness-limit")) {
-    char *end;
-    long limit = strtol(value, &end, 10);
-    if (!isdigit((unsigned char)*value) || *end || limit > MAX_FLAG_LIVENESS_LIMIT) {
-      return false;
-    }
-    opts->flag_liveness_limit = limit;
+  if (strcmp(name, "move-tsx")) {
+    return false;
+  }
+  if (!strcmp(value, "on")) {
+    opts->move_tsx = 1;
+  } else if (!strcmp(value, "off")) {
+    opts->move_tsx = 0;
   } else {
     return false;
   }
@@ -2209,16 +2196,12 @@ static bool is_redundant_instruction(const Line *line)
   if ((line->changes & ~CCR) || (line->changes & line->live)) {
     return false;
   }
-  if (line->changes && !options.flag_liveness_limit) {
-    return false;
-  }
 
   switch (line->op) {
-  case OP_TSTA:
-  case OP_TSTB:
-    return options.flag_liveness_limit != 0;
   case OP_CPX:
     return is_cpx_zero(line);
+  case OP_TSTA:
+  case OP_TSTB:
   case OP_LDAA:
   case OP_LDAB:
   case OP_LDX:
@@ -2335,9 +2318,6 @@ static void dump_register_state(const Line *line)
 
 static void shorten_instructions(Program *prog)
 {
-  if (!options.flag_liveness_limit) {
-    return;
-  }
   // Shortening preserves A and B, so Line.before remains valid for shorter_load().
   for (Line *line = prog->head; line; line = line->next) {
     if (!is_register_barrier(line)) {
@@ -2595,7 +2575,7 @@ static void optimize(Program *prog)
     }
 
     analyze_liveness(prog->tail);
-    if (options.flag_liveness_limit && merge_compares(prog)) {
+    if (merge_compares(prog)) {
       continue;
     }
 
@@ -2616,10 +2596,10 @@ static void optimize(Program *prog)
     if (remove_stack_transfer(prog)) {
       continue;
     }
-    if (options.flag_liveness_limit && move_transfer(prog)) {
+    if (move_transfer(prog)) {
       continue;
     }
-    if (options.flag_liveness_limit && remove_dead_writes(prog)) {
+    if (remove_dead_writes(prog)) {
       continue;
     }
     break;
@@ -2658,8 +2638,7 @@ static void output(Line *line)
 static void usage(void)
 {
   fprintf(stderr, "usage: zopt6800 [--dump | --dump-registers] "
-                  "[-f[no-]move-tsx] [-fflag-liveness-limit=0..%d] [rules ...]\n",
-          MAX_FLAG_LIVENESS_LIMIT);
+                  "[-f[no-]move-tsx] [rules ...]\n");
   exit(2);
 }
 
@@ -2683,18 +2662,11 @@ static void parse_options(int argc, char **argv)
       mode = MODE_DUMP;
       break;
     case 'f': {
-      char *name = optarg;
-      char *value = strchr(name, '=');
-      if (value) {
-        *value++ = '\0';
-        if (!isdigit((unsigned char)*value)) {
-          usage();
-        }
-      } else if (!strncmp(name, "no-", 3)) {
+      const char *name = optarg;
+      const char *value = "on";
+      if (!strncmp(name, "no-", 3)) {
         name += 3;
         value = "off";
-      } else {
-        value = "on";
       }
       if (!set_option(&command_options, name, value)) {
         usage();
@@ -2720,9 +2692,6 @@ int main(int argc, char **argv)
   Rule *rules = read_rules(argv + optind);
   if (command_options.move_tsx != -1) {
     options.move_tsx = command_options.move_tsx;
-  }
-  if (command_options.flag_liveness_limit != -1) {
-    options.flag_liveness_limit = command_options.flag_liveness_limit;
   }
 
   char *input = read_input(stdin, "stdin");
