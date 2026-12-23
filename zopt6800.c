@@ -59,6 +59,18 @@ typedef struct {
   bool indexed;
 } Address;
 
+typedef enum {
+  IMM_BYTE,
+  IMM_HIGH,
+  IMM_LOW,
+  IMM_WORD,
+} ImmKind;
+
+typedef struct {
+  Expr expr;
+  ImmKind kind;
+} Immediate;
+
 typedef struct {
   Address addr;
   int size;
@@ -1341,43 +1353,55 @@ static const char *parse_expr(const char *p, Expr *expr)
   }
 }
 
-typedef struct {
-  bool known;
-  uint16_t value;
-} Immediate;
-
-static Immediate parse_imm(const Line *line)
+static bool parse_imm(const Line *line, Immediate *imm)
 {
   if (line->mode != IMMEDIATE) {
-    return (Immediate){0};
+    return false;
   }
+
   const char *p = line->operand + 1;
-  char part = *p;
-  if (part == '<' || part == '>') {
-    p++;
+  switch (instructions[line->op].size[IMMEDIATE]) {
+  case 2:
+    imm->kind = IMM_BYTE;
+    if (*p == '<') {
+      imm->kind = IMM_LOW;
+      p++;
+    } else if (*p == '>') {
+      imm->kind = IMM_HIGH;
+      p++;
+    }
+    break;
+  case 3:
+    imm->kind = IMM_WORD;
+    break;
+  default:
+    return false;
   }
-  Expr expr;
-  const char *end = parse_expr(p, &expr);
-  if (!end || *end || expr.symbol) {
-    return (Immediate){0};
+
+  const char *end = parse_expr(p, &imm->expr);
+  if (!end || *end) {
+    return false;
   }
 
   // Select the byte after evaluating the whole expression.
-  uint16_t value = expr.value;
-  switch (instructions[line->op].size[IMMEDIATE]) {
-  case 2:
-    if (part == '>') {
-      value >>= 8;
+  if (!imm->expr.symbol && imm->kind != IMM_WORD) {
+    if (imm->kind == IMM_HIGH) {
+      imm->expr.value >>= 8;
     }
-    return (Immediate){true, (uint8_t)value};
-  case 3:
-    if (part == '<' || part == '>') {
-      return (Immediate){0};
-    }
-    return (Immediate){true, value};
-  default:
-    return (Immediate){0};
+    imm->expr.value &= 0xff;
+    imm->kind = IMM_BYTE;
   }
+  return true;
+}
+
+static bool parse_imm_value(const Line *line, uint16_t *value)
+{
+  Immediate imm;
+  if (!parse_imm(line, &imm) || imm.expr.symbol) {
+    return false;
+  }
+  *value = imm.expr.value;
+  return true;
 }
 
 static void and0_to_lda0(Program *prog)
@@ -1389,8 +1413,8 @@ static void and0_to_lda0(Program *prog)
     if (line->op != OP_ANDA && line->op != OP_ANDB) {
       continue;
     }
-    Immediate imm = parse_imm(line);
-    if (!imm.known || imm.value != 0 || !strncmp(line->comment, ";@", 2)) {
+    uint16_t value;
+    if (!parse_imm_value(line, &value) || value != 0 || !strncmp(line->comment, ";@", 2)) {
       continue;
     }
 
@@ -1460,17 +1484,14 @@ static void shorten_immediate(Line *line)
     {OP_EORB, 255, OP_COMB, C},
   };
 
-  if (line->mode != IMMEDIATE) {
-    return;
-  }
-  Immediate imm = parse_imm(line);
-  if (!imm.known) {
+  uint16_t value;
+  if (!parse_imm_value(line, &value)) {
     return;
   }
 
   Opcode op = OP_NONE;
   for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
-    if (rules[i].op != line->op || rules[i].value != imm.value) {
+    if (rules[i].op != line->op || rules[i].value != value) {
       continue;
     }
     if (!(line->live & rules[i].flags)) {
@@ -1479,7 +1500,7 @@ static void shorten_immediate(Line *line)
     break;
   }
   if (op == OP_NONE) {
-    op = shorter_load(line, imm.value);
+    op = shorter_load(line, value);
   }
   if (op == OP_NONE) {
     return;
@@ -1561,9 +1582,9 @@ static bool merge_compares(Program *prog)
       continue;
     }
 
-    Immediate cmp_imm = parse_imm(cmp);
-    Immediate op_imm = parse_imm(op);
-    if (!cmp_imm.known || !op_imm.known || cmp_imm.value != op_imm.value) {
+    uint16_t cmp_value, op_value;
+    if (!parse_imm_value(cmp, &cmp_value) || !parse_imm_value(op, &op_value)
+        || cmp_value != op_value) {
       continue;
     }
 
@@ -1740,17 +1761,17 @@ static bool is_cpx_zero(const Line *line)
   if (line->op != OP_CPX) {
     return false;
   }
-  Immediate imm = parse_imm(line);
-  return imm.known && imm.value == 0;
+  uint16_t value;
+  return parse_imm_value(line, &value) && value == 0;
 }
 
 static void record_imm(Register *reg, const Line *line)
 {
-  Immediate imm = parse_imm(line);
-  if (imm.known) {
+  uint16_t value;
+  if (parse_imm_value(line, &value)) {
     if (!reg->value_known) {
       reg->value_known = true;
-      reg->value = imm.value;
+      reg->value = value;
     }
   } else if (!reg->imm_text) {
     reg->imm_text = line->operand;
@@ -2181,9 +2202,9 @@ static bool is_reload(const Line *line, const Registers *regs)
     Address addr;
     return parse_location(line, &addr) && has_location(reg, addr);
   }
-  Immediate imm = parse_imm(line);
-  if (imm.known) {
-    return reg->value_known && reg->value == imm.value;
+  uint16_t value;
+  if (parse_imm_value(line, &value)) {
+    return reg->value_known && reg->value == value;
   }
   return reg->imm_text && !strcmp(reg->imm_text, line->operand);
 }
