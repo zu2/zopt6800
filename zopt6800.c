@@ -1178,40 +1178,10 @@ static int live_at_call_or_return(const Line *line)
   return regs | (default_flags & CCR);
 }
 
-// Both paths share the limit, but each has its own set of registers.
-static bool registers_dead(Line *line, int regs, int *remaining)
+static bool is_register_barrier(const Line *line)
 {
-  while (line && *remaining > 0) {
-    (*remaining)--;
-    if (line->locked || line->unsupported || (registers_read(line) & regs)) {
-      return false;
-    }
-
-    switch (instructions[line->op].flow) {
-    case CALL:
-    case RETURN:
-      return !(live_at_call_or_return(line) & regs);
-    case NORMAL:
-      regs &= ~instructions[line->op].write;
-      if (!regs) {
-        return true;
-      }
-      break;
-    case JUMP:
-      line = line->target;
-      continue;
-    case BXX:
-    case JXX:
-      if (!registers_dead(line->target, regs, remaining)) {
-        return false;
-      }
-      break;
-    default:
-      return false;
-    }
-    line = line->next;
-  }
-  return false;
+  return line->locked || line->unsupported
+      || instructions[line->op].flow == DIRECTIVE || !strncmp(line->comment, ";@", 2);
 }
 
 static const char *parse_expr(const char *p, Expr *expr);
@@ -1554,57 +1524,73 @@ static bool remove_unused_labels(Program *prog)
   return changed;
 }
 
-static bool try_merge_compare(Program *prog, Line *branch)
+static bool is_compare_branch(const Line *branch)
 {
   Flow flow = instructions[branch->op].flow;
   if (flow != BXX && flow != JXX) {
     return false;
   }
 
+  const Line *cmp = branch->prev;
+  const Line *op = branch->next;
+  if (!cmp || !op || is_register_barrier(cmp) || is_register_barrier(branch)
+      || is_register_barrier(op)) {
+    return false;
+  }
+  return cmp->op == OP_CMPA || cmp->op == OP_CMPB || cmp->op == OP_CPX
+      || cmp->op == OP_BITA || cmp->op == OP_BITB;
+}
+
+static bool try_remove_duplicate_compare(Program *prog, Line *branch)
+{
+  if (!is_compare_branch(branch)) {
+    return false;
+  }
   Line *cmp = branch->prev;
   Line *op = branch->next;
-  if (!cmp || !op || cmp->locked || op->locked || cmp->unsupported || op->unsupported) {
+  if (cmp->op != op->op || strpbrk(cmp->operand, ".*") || strcmp(cmp->operand, op->operand)) {
     return false;
   }
-  if (!strncmp(cmp->comment, ";@", 2) || !strncmp(branch->comment, ";@", 2)
-      || !strncmp(op->comment, ";@", 2)) {
-    return false;
-  }
-
-  if (cmp->op == op->op
-      && (cmp->op == OP_CMPA || cmp->op == OP_CMPB || cmp->op == OP_CPX
-          || cmp->op == OP_BITA || cmp->op == OP_BITB)
-      && !strpbrk(cmp->operand, ".*") && !strcmp(cmp->operand, op->operand)) {
-    remove_instruction(prog, op);
-    return true;
-  }
-
-  if (!branch->target || cmp->mode != IMMEDIATE || op->mode != IMMEDIATE) {
-    return false;
-  }
-  if (!((cmp->op == OP_CMPA && op->op == OP_SUBA)
-        || (cmp->op == OP_CMPB && op->op == OP_SUBB)
-        || (cmp->op == OP_BITA && op->op == OP_ANDA)
-        || (cmp->op == OP_BITB && op->op == OP_ANDB))) {
-    return false;
-  }
-
-  Immediate cmp_imm = parse_imm(cmp);
-  Immediate op_imm = parse_imm(op);
-  if (!cmp_imm.known || !op_imm.known || cmp_imm.value != op_imm.value) {
-    return false;
-  }
-
-  // Only the taken path loses the old accumulator value.
-  int remaining = options.flag_liveness_limit;
-  if (!registers_dead(branch->target, instructions[cmp->op].read, &remaining)) {
-    return false;
-  }
-
-  cmp->op = op->op;
-  cmp->mnemonic = op->mnemonic;
   remove_instruction(prog, op);
   return true;
+}
+
+static bool merge_compares(Program *prog)
+{
+  bool changed = false;
+  for (Line *branch = prog->head; branch; branch = branch->next) {
+    if (!branch->target || !is_compare_branch(branch)) {
+      continue;
+    }
+    Line *cmp = branch->prev;
+    Line *op = branch->next;
+    if (cmp->mode != IMMEDIATE || op->mode != IMMEDIATE) {
+      continue;
+    }
+    if (!((cmp->op == OP_CMPA && op->op == OP_SUBA)
+          || (cmp->op == OP_CMPB && op->op == OP_SUBB)
+          || (cmp->op == OP_BITA && op->op == OP_ANDA)
+          || (cmp->op == OP_BITB && op->op == OP_ANDB))) {
+      continue;
+    }
+
+    Immediate cmp_imm = parse_imm(cmp);
+    Immediate op_imm = parse_imm(op);
+    if (!cmp_imm.known || !op_imm.known || cmp_imm.value != op_imm.value) {
+      continue;
+    }
+
+    // Only the taken path loses the old accumulator value.
+    if (branch->target->live & instructions[cmp->op].read) {
+      continue;
+    }
+
+    cmp->op = op->op;
+    cmp->mnemonic = op->mnemonic;
+    remove_instruction(prog, op);
+    changed = true;
+  }
+  return changed;
 }
 
 static bool simplify_branches(Program *prog)
@@ -1621,7 +1607,7 @@ static bool simplify_branches(Program *prog)
       next = line->next;
       continue;
     }
-    if (try_merge_compare(prog, line)) {
+    if (try_remove_duplicate_compare(prog, line)) {
       changed = true;
     }
     while (try_remove_unreachable(prog, line)) {
@@ -1974,12 +1960,6 @@ static bool merge_register(Register *reg, const Register *src)
   changed |= n != reg->nlocations;
   reg->nlocations = n;
   return changed;
-}
-
-static bool is_register_barrier(const Line *line)
-{
-  return line->locked || line->unsupported
-      || instructions[line->op].flow == DIRECTIVE || !strncmp(line->comment, ";@", 2);
 }
 
 static void mark_entries(Line *head)
@@ -2614,6 +2594,11 @@ static void optimize(Program *prog)
       continue;
     }
 
+    analyze_liveness(prog->tail);
+    if (options.flag_liveness_limit && merge_compares(prog)) {
+      continue;
+    }
+
     analyze_registers(prog->head);
 
     if (options.move_tsx) {
@@ -2624,7 +2609,6 @@ static void optimize(Program *prog)
       }
     }
 
-    analyze_liveness(prog->tail);
     if (remove_redundant_instructions(prog)) {
       continue;
     }
