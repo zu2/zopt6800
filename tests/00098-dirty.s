@@ -1,0 +1,23 @@
+	ldab buf
+	cmpb #3
+	ldab buf
+	bcs L1
+	stab buf
+L1:
+	tstb
+	jpl L2
+	clrb
+L2:
+	clra
+	rts
+
+	ldab buf
+L3:
+	tstb
+	jpl L4
+	cmpb #3
+	ldab buf
+	bra L3
+L4:
+	clra
+	rts

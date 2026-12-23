@@ -106,6 +106,8 @@ struct Line {
   Registers before;
   int changes;  // Registers and memory that may change during execution
   int live;  // Registers and flags live after execution
+  int dirty;  // Flags that may differ on entry after removing candidates
+  bool remove;
   Line *prev;
   Line *next;
   int lineno;
@@ -2219,50 +2221,102 @@ static bool is_reload(const Line *line, const Registers *regs)
   return reg->imm_text && !strcmp(reg->imm_text, line->operand);
 }
 
-static Line *find_redundant_instruction(Program *prog)
+static bool is_redundant_instruction(const Line *line)
 {
-  for (Line *line = prog->head; line; line = line->next) {
-    if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
-      continue;
+  if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
+    return false;
+  }
+  if ((line->changes & ~CCR) || (line->changes & line->live)) {
+    return false;
+  }
+  if (line->changes && !options.flag_liveness_limit) {
+    return false;
+  }
+
+  switch (line->op) {
+  case OP_TSTA:
+  case OP_TSTB:
+    return options.flag_liveness_limit != 0;
+  case OP_CPX:
+    return is_cpx_zero(line);
+  case OP_LDAA:
+  case OP_LDAB:
+  case OP_LDX:
+  case OP_CLRA:
+  case OP_CLRB:
+  case OP_TSX:
+  case OP_TXS:
+  case OP_TAB:
+  case OP_TBA:
+    return true;
+  default:
+    return false;
+  }
+}
+
+static void mark_dirty(Line *line, int dirty)
+{
+  while (line && dirty) {
+    dirty &= ~line->dirty;
+    if (!dirty || is_register_barrier(line)) {
+      return;
     }
-    if (line->changes & ~CCR) {
-      continue;
-    }
-    switch (line->op) {
-    case OP_TSTA:
-    case OP_TSTB:
-      if (!options.flag_liveness_limit) {
-        continue;
+    line->dirty |= dirty;
+
+    switch (instructions[line->op].flow) {
+    case NORMAL:
+      if (!line->remove) {
+        dirty &= ~instructions[line->op].write;
       }
       break;
-    case OP_CPX:
-      if (!is_cpx_zero(line)) {
-        continue;
-      }
-      break;
-    case OP_LDAA:
-    case OP_LDAB:
-    case OP_LDX:
-    case OP_CLRA:
-    case OP_CLRB:
-    case OP_TSX:
-    case OP_TXS:
-    case OP_TAB:
-    case OP_TBA:
+    case JUMP:
+      line = line->target;
+      continue;
+    case BXX:
+    case JXX:
+      mark_dirty(line->target, dirty);
       break;
     default:
-      continue;
+      return;
     }
-
-    if (line->changes & line->live) {
-      continue;
-    }
-    if (line->changes && !options.flag_liveness_limit) {
-      continue;
-    }
-    return line;
+    line = line->next;
   }
-  return NULL;
+}
+
+static bool remove_redundant_instructions(Program *prog)
+{
+  Line *first = NULL;
+  for (Line *line = prog->head; line; line = line->next) {
+    line->dirty = 0;
+    line->remove = is_redundant_instruction(line);
+    if (line->remove && !first) {
+      first = line;
+    }
+  }
+  if (!first) {
+    return false;
+  }
+
+  for (Line *line = first; line; line = line->next) {
+    if (line->remove) {
+      mark_dirty(line->next, line->changes);
+    }
+  }
+
+  bool changed = false;
+  Line *next;
+  for (Line *line = first; line; line = next) {
+    next = line->next;
+    if (!line->remove || (line->dirty & instructions[line->op].write & line->live)) {
+      continue;
+    }
+    remove_instruction(prog, line);
+    changed = true;
+  }
+  if (!changed) {
+    remove_instruction(prog, first);
+  }
+  return true;
 }
 
 static void dump_register_state(const Line *line)
@@ -2572,9 +2626,7 @@ static void optimize(Program *prog)
     }
 
     analyze_liveness(prog->tail);
-    Line *line = find_redundant_instruction(prog);
-    if (line) {
-      remove_instruction(prog, line);
+    if (remove_redundant_instructions(prog)) {
       continue;
     }
 
