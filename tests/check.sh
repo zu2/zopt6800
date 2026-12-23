@@ -41,10 +41,7 @@ check()
     if [ ! -f "$err" ]; then
         err=/dev/null
     fi
-    if [ -f "$base.cfg" ]; then
-        expected=$base.cfg
-        run --dump-cfg < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
-    elif [ -f "$base.regs" ]; then
+    if [ -f "$base.regs" ]; then
         expected=$base.regs
         run --dump-registers < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
     elif [ -f "$base.dump" ]; then
@@ -54,7 +51,7 @@ check()
         expected=$base.out
         run < "$1" > "$tmp/out" 2> "$tmp/err" || return 1
     else
-        echo "Missing .cfg, .regs, .dump or .out for $1" >&2
+        echo "Missing .regs, .dump or .out for $1" >&2
         return 1
     fi
     diff -u "$err" "$tmp/err" || return 1

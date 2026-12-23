@@ -17,7 +17,6 @@ typedef enum {
   MODE_OPTIMIZE,
   MODE_DUMP,
   MODE_DUMP_REGISTERS,
-  MODE_DUMP_CFG,
 } Mode;
 
 typedef struct {
@@ -61,7 +60,6 @@ static bool set_option(Options *opts, const char *name, const char *value)
 }
 
 typedef struct Line Line;
-typedef struct Block Block;
 
 typedef struct {
   const char *symbol;
@@ -102,23 +100,7 @@ typedef struct {
   int set_flags;    // Flags known to be set
 } Registers;
 
-typedef struct {
-  Block *blocks;
-  int nblocks;
-} CFG;
-
-struct Block {
-  int index;
-  Line *first;
-  Line *last;
-  Block *target;
-  Block *fallthrough;
-  Block **pred;
-  int npred;
-};
-
 struct Line {
-  Block *block;
   bool entry;  // Control can enter with unknown register values
   bool reached;  // Label reached by register analysis
   Registers before;
@@ -2015,108 +1997,6 @@ static void mark_entries(Line *head)
   }
 }
 
-static bool starts_block(const Line *line)
-{
-  return !line->prev || line->op == OP_LABEL
-      || instructions[line->prev->op].flow != NORMAL || is_register_barrier(line->prev);
-}
-
-static void connect_blocks(CFG *cfg)
-{
-  for (int i = 0; i < cfg->nblocks; i++) {
-    Block *block = &cfg->blocks[i];
-    Line *last = block->last;
-    if (last->target) {
-      block->target = last->target->block;
-    }
-
-    if (!last->next) {
-      continue;
-    }
-    Block *next = last->next->block;
-    Flow flow = instructions[last->op].flow;
-    if (flow != JUMP && flow != RETURN) {
-      block->fallthrough = next;
-    }
-  }
-}
-
-static CFG build_cfg(Line *head)
-{
-  CFG cfg = {0};
-  if (!head) {
-    return cfg;
-  }
-
-  for (Line *line = head; line; line = line->next) {
-    if (starts_block(line)) {
-      cfg.nblocks++;
-    }
-  }
-
-  cfg.blocks = calloc(cfg.nblocks, sizeof(Block));
-  if (!cfg.blocks) {
-    perror("calloc");
-    exit(1);
-  }
-
-  int n = 0;
-  Block *block = NULL;
-  for (Line *line = head; line; line = line->next) {
-    if (starts_block(line)) {
-      block = &cfg.blocks[n];
-      block->index = n;
-      block->first = line;
-      n++;
-    }
-    line->block = block;
-    block->last = line;
-  }
-
-  connect_blocks(&cfg);
-  return cfg;
-}
-
-static void add_predecessor(Block *block, Block *pred)
-{
-  Block **p = realloc(block->pred, (block->npred + 1) * sizeof(*p));
-  if (!p) {
-    perror("realloc");
-    exit(1);
-  }
-  block->pred = p;
-  block->pred[block->npred++] = pred;
-}
-
-static void build_predecessors(CFG *cfg)
-{
-  for (int i = 0; i < cfg->nblocks; i++) {
-    Block *b = &cfg->blocks[i];
-    if (b->target) {
-      add_predecessor(b->target, b);
-    }
-    if (b->fallthrough && b->fallthrough != b->target) {
-      add_predecessor(b->fallthrough, b);
-    }
-  }
-}
-
-static void dump_cfg(const CFG *cfg)
-{
-  for (int i = 0; i < cfg->nblocks; i++) {
-    const Block *b = &cfg->blocks[i];
-    printf("B%d|line=%d", i, b->first->lineno);
-    if (b->first->entry) {
-      printf("|entry");
-    }
-    printf("|pred");
-    for (int j = 0; j < b->npred; j++) {
-      printf(" B%d", b->pred[j]->index);
-    }
-    printf("\n");
-  }
-}
-
 static bool merge_registers(Line *label, const Registers *src)
 {
   Registers *regs = &label->before;
@@ -2253,14 +2133,6 @@ static void analyze_registers(Line *head)
   while (analyze_lines(head)) {
     // Repeat until label inputs stop changing.
   }
-}
-
-static void free_cfg(CFG *cfg)
-{
-  for (int i = 0; i < cfg->nblocks; i++) {
-    free(cfg->blocks[i].pred);
-  }
-  free(cfg->blocks);
 }
 
 // Check the register value only. The caller checks the flags.
@@ -2700,7 +2572,7 @@ static void output(Line *line)
 
 static void usage(void)
 {
-  fprintf(stderr, "usage: zopt6800 [--dump | --dump-registers | --dump-cfg] "
+  fprintf(stderr, "usage: zopt6800 [--dump | --dump-registers] "
                   "[-f[no-]move-tsx] [-fflag-liveness-limit=0..%d] [rules ...]\n",
           MAX_FLAG_LIVENESS_LIMIT);
   exit(2);
@@ -2709,7 +2581,6 @@ static void usage(void)
 static void parse_options(int argc, char **argv)
 {
   static const struct option long_options[] = {
-    {"dump-cfg", no_argument, NULL, 'C'},
     {"dump-registers", no_argument, NULL, 'R'},
     {"dump", no_argument, NULL, 'd'},
     {NULL, 0, NULL, 0}
@@ -2720,9 +2591,6 @@ static void parse_options(int argc, char **argv)
   while ((c = getopt_long(argc, argv, "f:", long_options, NULL)) != -1) {
     Mode mode;
     switch (c) {
-    case 'C':
-      mode = MODE_DUMP_CFG;
-      break;
     case 'R':
       mode = MODE_DUMP_REGISTERS;
       break;
@@ -2782,14 +2650,6 @@ int main(int argc, char **argv)
   resolve_labels(prog.head);
 
   switch (options.mode) {
-  case MODE_DUMP_CFG: {
-    mark_entries(prog.head);
-    CFG cfg = build_cfg(prog.head);
-    build_predecessors(&cfg);
-    dump_cfg(&cfg);
-    free_cfg(&cfg);
-    break;
-  }
   case MODE_DUMP_REGISTERS:
     analyze_registers(prog.head);
     dump_register_state(prog.head);
