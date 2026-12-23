@@ -4,3 +4,5 @@
 	nop
 	ldx	bar+$ffff
 	nop
+	ldab	foo+-1
+	nop

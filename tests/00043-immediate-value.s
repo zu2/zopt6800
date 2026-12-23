@@ -26,3 +26,7 @@
 	ldaa #1
 	staa h
 	rts
+
+	subb #<2+-1
+	cmpa #0
+	rts

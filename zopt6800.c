@@ -1299,12 +1299,12 @@ static bool may_overlap(MemoryRange first, MemoryRange second, const Registers *
 static const char *parse_expr(const char *p, Expr *expr)
 {
   *expr = (Expr){0};
-  bool subtract = *p == '-';
-  if (subtract) {
-    p++;
-  }
-
+  bool subtract = false;
   for (;;) {
+    if (!subtract && *p == '-') {
+      subtract = true;
+      p++;
+    }
     if (isdigit((unsigned char)*p) || *p == '$') {
       // Decimal, octal, 0xhex or $hex.
       int base = 0;

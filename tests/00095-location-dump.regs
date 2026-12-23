@@ -4,3 +4,5 @@
 4|nop||A=[5,x]|B=[foo+1]
 5|ldx|bar+$ffff|A=[5,x]|B=[foo+1]
 6|nop||B=[foo+1]|X=[bar-1]
+7|ldab|foo+-1|B=[foo+1]|X=[bar-1]
+8|nop||B=[foo-1]|X=[bar-1]
