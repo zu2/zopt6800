@@ -115,13 +115,12 @@ struct Block {
   Block *fallthrough;
   Block **pred;
   int npred;
-  bool entry;  // Control can enter with unknown register values
-  Registers in;
-  bool reached;
 };
 
 struct Line {
   Block *block;
+  bool entry;  // Control can enter with unknown register values
+  bool reached;  // Label reached by register analysis
   Registers before;
   int changes;  // Registers and memory that may change during execution
   Line *prev;
@@ -1991,6 +1990,31 @@ static bool is_register_barrier(const Line *line)
       || instructions[line->op].flow == DIRECTIVE || !strncmp(line->comment, ";@", 2);
 }
 
+static void mark_entries(Line *head)
+{
+  bool indirect = false;
+  for (Line *line = head; line; line = line->next) {
+    line->entry = line == head;
+    if (line->op == OP_JMP && line->mode == INDEXED) {
+      indirect = true;
+    }
+  }
+
+  for (Line *line = head; line; line = line->next) {
+    if (line->op == OP_LABEL && (indirect || !line->branch_count
+        || line->exported || line->has_other_refs || !is_resolvable_label(line))) {
+      line->entry = true;
+    }
+    if (line->target && is_register_barrier(line)) {
+      line->target->entry = true;
+    }
+    Flow flow = instructions[line->op].flow;
+    if ((flow == JUMP || flow == RETURN) && line->next && line->next->op != OP_LABEL) {
+      line->next->entry = true;
+    }
+  }
+}
+
 static bool starts_block(const Line *line)
 {
   return !line->prev || line->op == OP_LABEL
@@ -2004,9 +2028,6 @@ static void connect_blocks(CFG *cfg)
     Line *last = block->last;
     if (last->target) {
       block->target = last->target->block;
-      if (is_register_barrier(last)) {
-        block->target->entry = true;
-      }
     }
 
     if (!last->next) {
@@ -2016,8 +2037,6 @@ static void connect_blocks(CFG *cfg)
     Flow flow = instructions[last->op].flow;
     if (flow != JUMP && flow != RETURN) {
       block->fallthrough = next;
-    } else if (next->first->op != OP_LABEL) {
-      next->entry = true;
     }
   }
 }
@@ -2029,13 +2048,9 @@ static CFG build_cfg(Line *head)
     return cfg;
   }
 
-  bool has_indirect_jump = false;
   for (Line *line = head; line; line = line->next) {
     if (starts_block(line)) {
       cfg.nblocks++;
-    }
-    if (line->op == OP_JMP && line->mode == INDEXED) {
-      has_indirect_jump = true;
     }
   }
 
@@ -2045,7 +2060,6 @@ static CFG build_cfg(Line *head)
     exit(1);
   }
 
-  cfg.blocks[0].entry = true;
   int n = 0;
   Block *block = NULL;
   for (Line *line = head; line; line = line->next) {
@@ -2054,10 +2068,6 @@ static CFG build_cfg(Line *head)
       block->index = n;
       block->first = line;
       n++;
-    }
-    if (line->op == OP_LABEL && (has_indirect_jump || !line->branch_count
-        || line->exported || line->has_other_refs || !is_resolvable_label(line))) {
-      block->entry = true;
     }
     line->block = block;
     block->last = line;
@@ -2096,7 +2106,7 @@ static void dump_cfg(const CFG *cfg)
   for (int i = 0; i < cfg->nblocks; i++) {
     const Block *b = &cfg->blocks[i];
     printf("B%d|line=%d", i, b->first->lineno);
-    if (b->entry) {
+    if (b->first->entry) {
       printf("|entry");
     }
     printf("|pred");
@@ -2107,12 +2117,14 @@ static void dump_cfg(const CFG *cfg)
   }
 }
 
-static bool merge_registers(Block *block, const Registers *src)
+static bool merge_registers(Line *label, const Registers *src)
 {
-  Registers *regs = &block->in;
-  if (!block->reached) {
-    *regs = *src;
-    block->reached = true;
+  Registers *regs = &label->before;
+  if (!label->reached) {
+    label->reached = true;
+    if (!is_register_barrier(label)) {
+      *regs = *src;
+    }
     return true;
   }
   bool changed = merge_register(&regs->a, &src->a);
@@ -2174,82 +2186,73 @@ static void record_equal(Registers *regs, const Line *cmp)
   }
 }
 
-static bool merge_branch(const Block *block, const Registers *regs)
+static bool analyze_lines(Line *head)
 {
-  const Line *br = block->last;
-  Registers target = *regs;
-  Registers fallthrough = *regs;
-
-  if (!is_register_barrier(br)) {
-    switch (br->op) {
-    case OP_BEQ:
-    case OP_JEQ:
-      record_equal(&target, br->prev);
-      break;
-    case OP_BNE:
-    case OP_JNE:
-      record_equal(&fallthrough, br->prev);
-      break;
-    default:
-      break;
-    }
-  }
-
+  Registers regs = {0};
+  bool reached = false;
   bool changed = false;
-  if (block->target) {
-    changed |= merge_registers(block->target, &target);
-  }
-  if (block->fallthrough) {
-    changed |= merge_registers(block->fallthrough, &fallthrough);
+
+  for (Line *line = head; line; line = line->next) {
+    if (line->op == OP_LABEL) {
+      if (reached) {
+        changed |= merge_registers(line, &regs);
+      }
+      reached = line->reached;
+      regs = line->before;
+      if (reached && !is_register_barrier(line)) {
+        line->changes = 0;
+      }
+      continue;
+    }
+
+    if (line->entry) {
+      reached = true;
+      regs = (Registers){0};
+    }
+    if (!reached) {
+      continue;
+    }
+
+    Flow flow = instructions[line->op].flow;
+    reached = flow != JUMP && flow != RETURN;
+    if (is_register_barrier(line)) {
+      regs = (Registers){0};
+      continue;
+    }
+
+    line->before = regs;
+    if (flow == CALL || flow == INTERRUPT) {
+      regs = (Registers){0};
+      continue;
+    }
+    line->changes = execute(&regs, line);
+
+    if (line->target) {
+      Registers target = regs;
+      if (line->op == OP_BEQ || line->op == OP_JEQ) {
+        record_equal(&target, line->prev);
+      }
+      changed |= merge_registers(line->target, &target);
+    }
+    if (line->op == OP_BNE || line->op == OP_JNE) {
+      record_equal(&regs, line->prev);
+    }
   }
   return changed;
 }
 
-static bool analyze_block(Block *block)
+static void analyze_registers(Line *head)
 {
-  Registers regs = block->in;
-  for (Line *line = block->first; line != block->last->next; line = line->next) {
-    if (is_register_barrier(line)) {
-      regs = (Registers){0};
-      line->before = regs;
-      continue;
-    }
-    line->before = regs;
-    Flow flow = instructions[line->op].flow;
-    if (flow == CALL || flow == INTERRUPT) {
-      regs = (Registers){0};
-    } else if (line->op == OP_LABEL) {
-      line->changes = 0;
-    } else {
-      line->changes = execute(&regs, line);
-    }
+  mark_entries(head);
+  for (Line *line = head; line; line = line->next) {
+    line->before = (Registers){0};
+    line->changes = ALL | MEM;
+    line->reached = line->entry;
   }
 
-  return merge_branch(block, &regs);
-}
-
-static void analyze_registers(CFG *cfg)
-{
-  for (int i = 0; i < cfg->nblocks; i++) {
-    Block *block = &cfg->blocks[i];
-    block->in = (Registers){0};
-    block->reached = block->entry;
-    for (Line *line = block->first; line != block->last->next; line = line->next) {
-      line->before = (Registers){0};
-      line->changes = ALL | MEM;
-    }
+  while (analyze_lines(head)) {
+    // Repeat until label inputs stop changing.
   }
-
-  bool changed;
-  do {
-    changed = false;
-    for (int i = 0; i < cfg->nblocks; i++) {
-      Block *block = &cfg->blocks[i];
-      if (block->reached) {
-        changed |= analyze_block(block);
-      }
-    }
-  } while (changed);
 }
 
 static void free_cfg(CFG *cfg)
@@ -2258,13 +2261,6 @@ static void free_cfg(CFG *cfg)
     free(cfg->blocks[i].pred);
   }
   free(cfg->blocks);
-}
-
-static void analyze_program(Line *head)
-{
-  CFG cfg = build_cfg(head);
-  analyze_registers(&cfg);
-  free_cfg(&cfg);
 }
 
 // Check the register value only. The caller checks the flags.
@@ -2460,7 +2456,7 @@ static Line *find_movable_tsx(const CFG *cfg)
   for (int i = 1; i < cfg->nblocks; i++) {
     Block *b = &cfg->blocks[i];
     Line *label = b->first;
-    if (b->entry || !b->reached || label->op != OP_LABEL || is_register_barrier(label)) {
+    if (label->entry || !label->reached || label->op != OP_LABEL || is_register_barrier(label)) {
       continue;
     }
     if (cfg->blocks[i - 1].fallthrough != b || is_register_barrier(label->prev)) {
@@ -2653,7 +2649,7 @@ static bool optimize_cfg(Program *prog, CFG *cfg)
         build_predecessors(cfg);
       }
     }
-    analyze_registers(cfg);
+    analyze_registers(prog->head);
 
     if (options.move_tsx) {
       Line *tsx = find_movable_tsx(cfg);
@@ -2812,6 +2808,7 @@ int main(int argc, char **argv)
 
   switch (options.mode) {
   case MODE_DUMP_CFG: {
+    mark_entries(prog.head);
     CFG cfg = build_cfg(prog.head);
     build_predecessors(&cfg);
     dump_cfg(&cfg);
@@ -2819,7 +2816,7 @@ int main(int argc, char **argv)
     break;
   }
   case MODE_DUMP_REGISTERS:
-    analyze_program(prog.head);
+    analyze_registers(prog.head);
     dump_register_state(prog.head);
     break;
   case MODE_DUMP:
