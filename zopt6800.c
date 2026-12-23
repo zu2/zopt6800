@@ -2255,11 +2255,7 @@ static void analyze_registers(CFG *cfg)
 static void free_cfg(CFG *cfg)
 {
   for (int i = 0; i < cfg->nblocks; i++) {
-    Block *b = &cfg->blocks[i];
-    for (Line *line = b->first; line != b->last->next; line = line->next) {
-      line->block = NULL;
-    }
-    free(b->pred);
+    free(cfg->blocks[i].pred);
   }
   free(cfg->blocks);
 }
@@ -2626,45 +2622,81 @@ static bool move_transfer(Program *prog)
   return false;
 }
 
-static void optimize(Program *prog)
+static void remove_block_instruction(Program *prog, Line *line)
 {
-  and0_to_lda0(prog);
+  Block *b = line->block;
 
+  if (!*line->comment) {
+    if (b->first == b->last) {
+      b->first = b->last = NULL;
+    } else if (b->first == line) {
+      b->first = line->next;
+    } else if (b->last == line) {
+      b->last = line->prev;
+    }
+  }
+  remove_instruction(prog, line);
+}
+
+static bool optimize_cfg(Program *prog, CFG *cfg)
+{
   for (;;) {
     bool changed = simplify_branches(prog);
     changed |= remove_unused_labels(prog);
     if (changed) {
-      continue;
+      return true;
     }
-    CFG cfg = build_cfg(prog->head);
-    analyze_registers(&cfg);
-    Line *tsx = NULL;
+
+    if (!cfg->blocks) {
+      *cfg = build_cfg(prog->head);
+      if (options.move_tsx) {
+        build_predecessors(cfg);
+      }
+    }
+    analyze_registers(cfg);
+
     if (options.move_tsx) {
-      build_predecessors(&cfg);
-      tsx = find_movable_tsx(&cfg);
-    }
-    free_cfg(&cfg);
-    if (tsx) {
-      move_tsx_before_label(prog, tsx);
-      continue;
+      Line *tsx = find_movable_tsx(cfg);
+      if (tsx) {
+        move_tsx_before_label(prog, tsx);
+        return true;
+      }
     }
 
     Line *line = find_redundant_instruction(prog);
-    if (line) {
-      remove_instruction(prog, line);
-      continue;
+    if (!line) {
+      break;
     }
-    if (remove_stack_transfer(prog)) {
-      continue;
+    Block *b = line->block;
+    remove_block_instruction(prog, line);
+    if (!b->first) {
+      return true;
     }
-    if (options.flag_liveness_limit && move_transfer(prog)) {
-      continue;
-    }
-    if (options.flag_liveness_limit && remove_dead_writes(prog)) {
-      continue;
-    }
-    break;
   }
+
+  if (remove_stack_transfer(prog)) {
+    return true;
+  }
+  if (options.flag_liveness_limit && move_transfer(prog)) {
+    return true;
+  }
+  if (options.flag_liveness_limit && remove_dead_writes(prog)) {
+    return true;
+  }
+  return false;
+}
+
+static void optimize(Program *prog)
+{
+  and0_to_lda0(prog);
+
+  bool retry;
+  do {
+    CFG cfg = {0};
+    retry = optimize_cfg(prog, &cfg);
+    free_cfg(&cfg);
+  } while (retry);
+
   shorten_instructions(prog);
   shorten_jumps(prog);
 }

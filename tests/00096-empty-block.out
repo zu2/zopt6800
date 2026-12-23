@@ -1,0 +1,7 @@
+	bcs	L1
+	beq	L2
+L1:
+	clrb
+	rts
+L2:
+	rts
