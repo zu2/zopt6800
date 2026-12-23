@@ -2437,13 +2437,12 @@ static void shorten_jumps(Program *prog)
   } while (changed);
 }
 
-static bool can_skip_tsx(const Line *branch)
+static bool can_skip_tsx(const Line *branch, bool forward)
 {
   if (!x_is_sp_plus_1(&branch->before)) {
     return false;
   }
-  if (branch->op == OP_JMP || instructions[branch->op].flow == JXX
-      || branch->block->index >= branch->target->block->index) {
+  if (!forward || branch->op == OP_JMP || instructions[branch->op].flow == JXX) {
     return true;
   }
 
@@ -2451,15 +2450,35 @@ static bool can_skip_tsx(const Line *branch)
   return fits_in_bytes(branch->next, branch->target, 126);
 }
 
-static Line *find_movable_tsx(const CFG *cfg)
+static bool can_move_tsx(const Line *label)
 {
-  for (int i = 1; i < cfg->nblocks; i++) {
-    Block *b = &cfg->blocks[i];
-    Line *label = b->first;
-    if (label->entry || !label->reached || label->op != OP_LABEL || is_register_barrier(label)) {
+  // Forward branches
+  for (const Line *p = label->prev; p; p = p->prev) {
+    if (p->target == label && !can_skip_tsx(p, true)) {
+      return false;
+    }
+  }
+
+  // Backward branches
+  for (const Line *p = label->next; p; p = p->next) {
+    if (p->target == label && !can_skip_tsx(p, false)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static Line *find_movable_tsx(Line *head)
+{
+  for (Line *label = head; label; label = label->next) {
+    if (label->op != OP_LABEL || label->entry || !label->reached || is_register_barrier(label)) {
       continue;
     }
-    if (cfg->blocks[i - 1].fallthrough != b || is_register_barrier(label->prev)) {
+    if (!label->prev || is_register_barrier(label->prev)) {
+      continue;
+    }
+    Flow flow = instructions[label->prev->op].flow;
+    if (flow == JUMP || flow == RETURN) {
       continue;
     }
     Line *tsx = label->next;
@@ -2467,15 +2486,7 @@ static Line *find_movable_tsx(const CFG *cfg)
       continue;
     }
 
-    bool movable = true;
-    for (int j = 0; j < b->npred; j++) {
-      Block *pred = b->pred[j];
-      if (pred->target == b && !can_skip_tsx(pred->last)) {
-        movable = false;
-        break;
-      }
-    }
-    if (movable) {
+    if (can_move_tsx(label)) {
       return tsx;
     }
   }
@@ -2618,80 +2629,44 @@ static bool move_transfer(Program *prog)
   return false;
 }
 
-static void remove_block_instruction(Program *prog, Line *line)
-{
-  Block *b = line->block;
-
-  if (!*line->comment) {
-    if (b->first == b->last) {
-      b->first = b->last = NULL;
-    } else if (b->first == line) {
-      b->first = line->next;
-    } else if (b->last == line) {
-      b->last = line->prev;
-    }
-  }
-  remove_instruction(prog, line);
-}
-
-static bool optimize_cfg(Program *prog, CFG *cfg)
-{
-  for (;;) {
-    bool changed = simplify_branches(prog);
-    changed |= remove_unused_labels(prog);
-    if (changed) {
-      return true;
-    }
-
-    if (!cfg->blocks) {
-      *cfg = build_cfg(prog->head);
-      if (options.move_tsx) {
-        build_predecessors(cfg);
-      }
-    }
-    analyze_registers(prog->head);
-
-    if (options.move_tsx) {
-      Line *tsx = find_movable_tsx(cfg);
-      if (tsx) {
-        move_tsx_before_label(prog, tsx);
-        return true;
-      }
-    }
-
-    Line *line = find_redundant_instruction(prog);
-    if (!line) {
-      break;
-    }
-    Block *b = line->block;
-    remove_block_instruction(prog, line);
-    if (!b->first) {
-      return true;
-    }
-  }
-
-  if (remove_stack_transfer(prog)) {
-    return true;
-  }
-  if (options.flag_liveness_limit && move_transfer(prog)) {
-    return true;
-  }
-  if (options.flag_liveness_limit && remove_dead_writes(prog)) {
-    return true;
-  }
-  return false;
-}
-
 static void optimize(Program *prog)
 {
   and0_to_lda0(prog);
 
-  bool retry;
-  do {
-    CFG cfg = {0};
-    retry = optimize_cfg(prog, &cfg);
-    free_cfg(&cfg);
-  } while (retry);
+  for (;;) {
+    bool changed = simplify_branches(prog);
+    changed |= remove_unused_labels(prog);
+    if (changed) {
+      continue;
+    }
+
+    analyze_registers(prog->head);
+
+    if (options.move_tsx) {
+      Line *tsx = find_movable_tsx(prog->head);
+      if (tsx) {
+        move_tsx_before_label(prog, tsx);
+        continue;
+      }
+    }
+
+    Line *line = find_redundant_instruction(prog);
+    if (line) {
+      remove_instruction(prog, line);
+      continue;
+    }
+
+    if (remove_stack_transfer(prog)) {
+      continue;
+    }
+    if (options.flag_liveness_limit && move_transfer(prog)) {
+      continue;
+    }
+    if (options.flag_liveness_limit && remove_dead_writes(prog)) {
+      continue;
+    }
+    break;
+  }
 
   shorten_instructions(prog);
   shorten_jumps(prog);
