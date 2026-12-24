@@ -1301,17 +1301,13 @@ static bool try_remove_unreachable(Program *prog, Line *line)
   return true;
 }
 
-static int live_at_call_or_return(const Line *line, int live)
+static int live_at_call(const Line *line, int live)
 {
-  if (line->op == OP_RTS) {
-    return default_call ? S | default_call->out | default_call->keeps : ALL;
-  }
-  if (instructions[line->op].flow != CALL || line->mode == INDEXED
-      || !*line->operand || *skip_symbol(line->operand)) {
+  if (line->mode == INDEXED || !*line->operand || *skip_symbol(line->operand)) {
     return ALL;
   }
   const Call *call = find_call(line->operand);
-  if (!call) {
+  if (!call && instructions[line->op].flow == CALL) {
     call = default_call;
   }
   return call ? S | call->in | (live & call->keeps) : ALL;
@@ -2485,6 +2481,10 @@ static void analyze_registers(Line *head)
 
 static bool analyze_liveness_lines(Line *tail)
 {
+  int live_at_return = ALL;
+  if (default_call) {
+    live_at_return = S | default_call->out | default_call->keeps;
+  }
   int live = ALL;
   bool changed = false;
 
@@ -2494,7 +2494,13 @@ static bool analyze_liveness_lines(Line *tail)
     if (barrier || ins->flow == RETURN) {
       live = ALL;
     } else if (ins->flow == JUMP) {
-      live = line->target ? line->target->live : ALL;
+      if (line->target) {
+        live = line->target->live;
+      } else if (line->op == OP_JMP) {
+        live = live_at_call(line, live_at_return);
+      } else {
+        live = ALL;
+      }
     } else if (ins->flow == BXX || ins->flow == JXX) {
       live |= line->target ? line->target->live : ALL;
     }
@@ -2503,11 +2509,13 @@ static bool analyze_liveness_lines(Line *tail)
     }
     line->live = live;
 
-    if (barrier) {
+    if (barrier || line->op == OP_RTI) {
       continue;
     }
-    if (ins->flow == CALL || ins->flow == RETURN) {
-      live = live_at_call_or_return(line, live);
+    if (line->op == OP_RTS) {
+      live = live_at_return;
+    } else if (ins->flow == CALL) {
+      live = live_at_call(line, live);
     } else {
       live = registers_read(line) | (live & ~ins->write);
     }
