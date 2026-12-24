@@ -1,0 +1,13 @@
+1|ldaa|foo
+2|tab||A=[foo]
+3|staa|bar|A=[foo]|B=[foo]|A=B
+4|beq|L1|A=[bar]|B=[bar]|A=B
+5|incb||A=[bar]|B=[bar]|A=B
+6|||A=[bar]
+7|nop||A=[bar]
+8|tab||A=[bar]
+9||
+10|stab|tmp
+11|inca||B=[tmp]
+12|bne|L2|B=[tmp]
+13|rts||A=0|B=[tmp]

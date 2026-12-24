@@ -18,7 +18,7 @@
 18|ldaa|_m
 19|tab||A=[_m]
 20|staa|_n|A=[_m]|B=[_m]|A=B
-21|ldab|_n|A=[_n]|A=[_m]|B=[_m]|A=B
+21|ldab|_n|A=[_n]|A=[_m]|B=[_n]|B=[_m]|A=B
 22|clra||A=[_n]|A=[_m]|B=[_n]|B=[_m]|A=B
 23|staa|_a|A=0|B=[_n]|B=[_m]
 24|ldab|_a|A=0|A=[_a]|B=[_n]|B=[_m]
@@ -29,9 +29,9 @@
 28|ldx|_ptr|A=0|A=[_a]|B=0|B=[_a]|A=B
 29|stx|2,x|A=0|A=[_a]|B=0|B=[_a]|XH=[_ptr]|XL=[_ptr+1]|A=B
 30|staa|3,x|A=0|B=0|XH=[2,x]|XL=[3,x]|A=B
-31|ldaa|_x|A=0|A=[3,x]|B=0|XH=[2,x]|A=B
-32|stab|0,x|A=[_x]|B=0|XH=[2,x]
-33|ldaa|_y|B=0|B=[0,x]|XH=[2,x]
+31|ldaa|_x|A=0|A=[3,x]|B=0|B=[3,x]|XH=[2,x]|A=B
+32|stab|0,x|A=[_x]|B=0|B=[3,x]|XH=[2,x]
+33|ldaa|_y|B=0|B=[0,x]|B=[3,x]|XH=[2,x]
 34||
 35|tab|
 36||

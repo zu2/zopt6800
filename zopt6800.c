@@ -76,22 +76,27 @@ typedef struct {
   int size;
 } MemoryRange;
 
+enum {
+  REG_A  = 1 << 0,
+  REG_B  = 1 << 1,
+  REG_XH = 1 << 2,
+  REG_XL = 1 << 3,
+};
+
+#define MAX_VALUES 4
 #define MAX_LOCATIONS 16
 
 typedef struct {
+  int regs;  // Registers holding this byte, or 0 if unused.
   Immediate imm;
   bool value_known;
   uint8_t value;
   int nlocations;
   Address locations[MAX_LOCATIONS];
-} Register;
+} Value;
 
 typedef struct {
-  Register a;
-  Register b;
-  Register xh;
-  Register xl;
-  bool ab_equal;
+  Value values[MAX_VALUES];
   bool x_sp_known;
   int x_sp_offset;  // X - (SP + 1)
   int n_regs;  // Registers whose sign bit matches N
@@ -99,6 +104,15 @@ typedef struct {
   int clear_flags;  // Flags known to be clear
   int set_flags;    // Flags known to be set
 } Registers;
+
+static const Registers initial_registers = {
+  .values = {
+    {.regs = REG_A},
+    {.regs = REG_B},
+    {.regs = REG_XH},
+    {.regs = REG_XL},
+  },
+};
 
 struct Line {
   bool entry;  // Control can enter with unknown register values
@@ -1232,10 +1246,49 @@ static bool same_expr(Expr a, Expr b)
   return a.value == b.value && same_symbol(a, b);
 }
 
+static int value_index(const Registers *regs, int reg)
+{
+  for (int i = 0; i < MAX_VALUES; i++) {
+    if (regs->values[i].regs & reg) {
+      return i;
+    }
+  }
+  abort();
+}
+
+static const Value *value_of(const Registers *regs, int reg)
+{
+  return &regs->values[value_index(regs, reg)];
+}
+
+static Value *mutable_value(Registers *regs, int reg)
+{
+  return &regs->values[value_index(regs, reg)];
+}
+
+static void new_value(Registers *regs, int reg)
+{
+  mutable_value(regs, reg)->regs &= ~reg;
+  for (int i = 0; i < MAX_VALUES; i++) {
+    if (!regs->values[i].regs) {
+      regs->values[i] = (Value){.regs = reg};
+      return;
+    }
+  }
+  abort();
+}
+
+static void copy_register(Registers *regs, int dst, int src)
+{
+  Value *v = mutable_value(regs, src);
+  mutable_value(regs, dst)->regs &= ~dst;
+  v->regs |= dst;
+}
+
 static bool get_x_expr(const Registers *regs, Expr *expr)
 {
-  const Register *h = &regs->xh;
-  const Register *l = &regs->xl;
+  const Value *h = value_of(regs, REG_XH);
+  const Value *l = value_of(regs, REG_XL);
   if (h->imm.kind == IMM_HIGH && l->imm.kind == IMM_LOW
       && h->imm.expr.symbol && same_expr(h->imm.expr, l->imm.expr)) {
     *expr = h->imm.expr;
@@ -1472,32 +1525,34 @@ static void and0_to_lda0(Program *prog)
 static Opcode shorter_load(const Line *line, int value)
 {
   const Registers *regs = &line->before;
+  const Value *a = value_of(regs, REG_A);
+  const Value *b = value_of(regs, REG_B);
   // INC from 127 and DEC from 128 set V. A load clears V.
   if (line->op == OP_LDAA) {
-    if (regs->b.value_known && regs->b.value == value) {
+    if (b->value_known && b->value == value) {
       return OP_TBA;
     }
-    if (!regs->a.value_known) {
+    if (!a->value_known) {
       return OP_NONE;
     }
-    if (regs->a.value != 127 && (uint8_t)(regs->a.value + 1) == value) {
+    if (a->value != 127 && (uint8_t)(a->value + 1) == value) {
       return OP_INCA;
     }
-    if (regs->a.value != 128 && (uint8_t)(regs->a.value - 1) == value) {
+    if (a->value != 128 && (uint8_t)(a->value - 1) == value) {
       return OP_DECA;
     }
   }
   if (line->op == OP_LDAB) {
-    if (regs->a.value_known && regs->a.value == value) {
+    if (a->value_known && a->value == value) {
       return OP_TAB;
     }
-    if (!regs->b.value_known) {
+    if (!b->value_known) {
       return OP_NONE;
     }
-    if (regs->b.value != 127 && (uint8_t)(regs->b.value + 1) == value) {
+    if (b->value != 127 && (uint8_t)(b->value + 1) == value) {
       return OP_INCB;
     }
-    if (regs->b.value != 128 && (uint8_t)(regs->b.value - 1) == value) {
+    if (b->value != 128 && (uint8_t)(b->value - 1) == value) {
       return OP_DECB;
     }
   }
@@ -1708,7 +1763,7 @@ static bool remove_dead_writes(Program *prog)
   return changed;
 }
 
-static bool has_location(const Register *reg, Address addr)
+static bool has_location(const Value *reg, Address addr)
 {
   for (int i = 0; i < reg->nlocations; i++) {
     if (same_address(reg->locations[i], addr)) {
@@ -1718,7 +1773,7 @@ static bool has_location(const Register *reg, Address addr)
   return false;
 }
 
-static void add_location(Register *reg, Address addr, const Registers *before)
+static void add_location(Value *reg, Address addr, const Registers *before)
 {
   if (reg->nlocations == MAX_LOCATIONS || has_location(reg, addr)) {
     return;
@@ -1730,7 +1785,7 @@ static void add_location(Register *reg, Address addr, const Registers *before)
   reg->locations[reg->nlocations++] = addr;
 }
 
-static void invalidate_indexed(Register *reg)
+static void invalidate_indexed(Value *reg)
 {
   int n = 0;
   for (int i = 0; i < reg->nlocations; i++) {
@@ -1742,7 +1797,7 @@ static void invalidate_indexed(Register *reg)
   reg->nlocations = n;
 }
 
-static void release_stack(Register *reg, const Registers *before)
+static void release_stack(Value *reg, const Registers *before)
 {
   if (!before->x_sp_known) {
     invalidate_indexed(reg);
@@ -1761,7 +1816,7 @@ static void release_stack(Register *reg, const Registers *before)
   reg->nlocations = n;
 }
 
-static void invalidate_store(Register *reg, MemoryRange store,
+static void invalidate_store(Value *reg, MemoryRange store,
                              const Registers *before)
 {
   int n = 0;
@@ -1779,28 +1834,29 @@ static void store_memory(Registers *regs, const Line *line, const Registers *bef
 {
   MemoryRange store;
   if (!parse_memory_range(line, &store)) {
-    regs->a.nlocations = 0;
-    regs->b.nlocations = 0;
-    regs->xh.nlocations = 0;
-    regs->xl.nlocations = 0;
+    for (int i = 0; i < MAX_VALUES; i++) {
+      regs->values[i].nlocations = 0;
+    }
     return;
   }
 
-  invalidate_store(&regs->a, store, before);
-  invalidate_store(&regs->b, store, before);
-  invalidate_store(&regs->xh, store, before);
-  invalidate_store(&regs->xl, store, before);
+  for (int i = 0; i < MAX_VALUES; i++) {
+    Value *v = &regs->values[i];
+    if (v->regs) {
+      invalidate_store(v, store, before);
+    }
+  }
 
   switch (line->op) {
   case OP_STAA:
-    add_location(&regs->a, store.addr, before);
+    add_location(mutable_value(regs, REG_A), store.addr, before);
     break;
   case OP_STAB:
-    add_location(&regs->b, store.addr, before);
+    add_location(mutable_value(regs, REG_B), store.addr, before);
     break;
   case OP_STX:
-    add_location(&regs->xh, store.addr, before);
-    add_location(&regs->xl, next_byte(store.addr), before);
+    add_location(mutable_value(regs, REG_XH), store.addr, before);
+    add_location(mutable_value(regs, REG_XL), next_byte(store.addr), before);
     break;
   default:
     break;
@@ -1818,7 +1874,7 @@ static bool is_cpx_zero(const Line *line)
   return parse_imm_value(line, &value) && value == 0;
 }
 
-static void add_immediate(Register *reg, Immediate imm)
+static void add_immediate(Value *reg, Immediate imm)
 {
   if (imm.expr.symbol) {
     if (!reg->imm.expr.symbol) {
@@ -1830,7 +1886,7 @@ static void add_immediate(Register *reg, Immediate imm)
   }
 }
 
-static bool has_immediate(const Register *reg, Immediate imm)
+static bool has_immediate(const Value *reg, Immediate imm)
 {
   if (imm.expr.symbol) {
     return same_immediate(reg->imm, imm);
@@ -1838,7 +1894,7 @@ static bool has_immediate(const Register *reg, Immediate imm)
   return reg->value_known && reg->value == imm.expr.value;
 }
 
-static void record_imm(Register *reg, const Line *line)
+static void record_imm(Value *reg, const Line *line)
 {
   Immediate imm;
   if (parse_imm(line, &imm)) {
@@ -1851,16 +1907,16 @@ static void record_x(Registers *regs, const Line *line)
   if (line->mode == IMMEDIATE) {
     Immediate high, low;
     if (parse_imm16(line, &high, &low)) {
-      add_immediate(&regs->xh, high);
-      add_immediate(&regs->xl, low);
+      add_immediate(mutable_value(regs, REG_XH), high);
+      add_immediate(mutable_value(regs, REG_XL), low);
     }
     return;
   }
 
   Address addr;
   if (parse_location(line, &addr)) {
-    add_location(&regs->xh, addr, regs);
-    add_location(&regs->xl, next_byte(addr), regs);
+    add_location(mutable_value(regs, REG_XH), addr, regs);
+    add_location(mutable_value(regs, REG_XL), next_byte(addr), regs);
   }
 }
 
@@ -1877,7 +1933,8 @@ static int execute(Registers *regs, const Line *line)
   if (is_reload(line, &before)) {
     changes &= ~(A | B | X);
   }
-  if (before.ab_equal && (line->op == OP_TAB || line->op == OP_TBA)) {
+  if ((line->op == OP_TAB || line->op == OP_TBA)
+      && value_of(regs, REG_A) == value_of(regs, REG_B)) {
     changes &= ~(A | B);
   }
   if (line->op == OP_TXS && x_is_sp_plus_1(&before)) {
@@ -1895,34 +1952,35 @@ static int execute(Registers *regs, const Line *line)
     regs->z_regs = ins->nz;
   }
   if (changes & A) {
-    regs->a = (Register){0};
+    new_value(regs, REG_A);
   }
   if (changes & B) {
-    regs->b = (Register){0};
+    new_value(regs, REG_B);
   }
   if (changes & X) {
-    regs->xh = (Register){0};
-    regs->xl = (Register){0};
-  }
-  if (changes & (A | B)) {
-    regs->ab_equal = false;
+    new_value(regs, REG_XH);
+    new_value(regs, REG_XL);
   }
   if (changes & (X | S)) {
     regs->x_sp_known = false;
   }
 
   if ((changes & X) || line->op == OP_LDS) {
-    invalidate_indexed(&regs->a);
-    invalidate_indexed(&regs->b);
-    invalidate_indexed(&regs->xh);
-    invalidate_indexed(&regs->xl);
+    for (int i = 0; i < MAX_VALUES; i++) {
+      Value *v = &regs->values[i];
+      if (v->regs) {
+        invalidate_indexed(v);
+      }
+    }
   }
 
   if (line->op == OP_INS || line->op == OP_PULA || line->op == OP_PULB) {
-    release_stack(&regs->a, &before);
-    release_stack(&regs->b, &before);
-    release_stack(&regs->xh, &before);
-    release_stack(&regs->xl, &before);
+    for (int i = 0; i < MAX_VALUES; i++) {
+      Value *v = &regs->values[i];
+      if (v->regs) {
+        release_stack(v, &before);
+      }
+    }
   }
 
   if ((writes & MEM) && !(writes & S)) {
@@ -1940,14 +1998,12 @@ static int execute(Registers *regs, const Line *line)
     break;
   case OP_TAB:
     if (changes & B) {
-      regs->b = before.a;
-      regs->ab_equal = true;
+      copy_register(regs, REG_B, REG_A);
     }
     break;
   case OP_TBA:
     if (changes & A) {
-      regs->a = before.b;
-      regs->ab_equal = true;
+      copy_register(regs, REG_A, REG_B);
     }
     break;
   case OP_TSX:
@@ -1974,36 +2030,39 @@ static int execute(Registers *regs, const Line *line)
     }
     break;
   case OP_CLRA:
-    regs->a.value_known = true;
-    regs->a.value = 0;
+    add_immediate(mutable_value(regs, REG_A), (Immediate){.kind = IMM_BYTE});
     break;
   case OP_CLRB:
-    regs->b.value_known = true;
-    regs->b.value = 0;
+    add_immediate(mutable_value(regs, REG_B), (Immediate){.kind = IMM_BYTE});
     break;
   case OP_INCA:
-  case OP_DECA:
-    regs->a.value_known = before.a.value_known;
-    regs->a.value = (uint8_t)(before.a.value + (line->op == OP_INCA ? 1 : -1));
+  case OP_DECA: {
+    const Value *old = value_of(&before, REG_A);
+    Value *v = mutable_value(regs, REG_A);
+    v->value_known = old->value_known;
+    v->value = (uint8_t)(old->value + (line->op == OP_INCA ? 1 : -1));
     break;
+  }
   case OP_INCB:
-  case OP_DECB:
-    regs->b.value_known = before.b.value_known;
-    regs->b.value = (uint8_t)(before.b.value + (line->op == OP_INCB ? 1 : -1));
+  case OP_DECB: {
+    const Value *old = value_of(&before, REG_B);
+    Value *v = mutable_value(regs, REG_B);
+    v->value_known = old->value_known;
+    v->value = (uint8_t)(old->value + (line->op == OP_INCB ? 1 : -1));
     break;
+  }
   case OP_LDAA:
     if (!(changes & A)) {
       break;
     }
     if (line->mode == IMMEDIATE) {
-      record_imm(&regs->a, line);
+      record_imm(mutable_value(regs, REG_A), line);
     } else if (!parse_location(line, &addr)) {
       break;
-    } else if (has_location(&before.b, addr)) {
-      regs->a = before.b;
-      regs->ab_equal = true;
+    } else if (has_location(value_of(&before, REG_B), addr)) {
+      copy_register(regs, REG_A, REG_B);
     } else {
-      add_location(&regs->a, addr, &before);
+      add_location(mutable_value(regs, REG_A), addr, &before);
     }
     break;
   case OP_LDAB:
@@ -2011,14 +2070,13 @@ static int execute(Registers *regs, const Line *line)
       break;
     }
     if (line->mode == IMMEDIATE) {
-      record_imm(&regs->b, line);
+      record_imm(mutable_value(regs, REG_B), line);
     } else if (!parse_location(line, &addr)) {
       break;
-    } else if (has_location(&before.a, addr)) {
-      regs->b = before.a;
-      regs->ab_equal = true;
+    } else if (has_location(value_of(&before, REG_A), addr)) {
+      copy_register(regs, REG_B, REG_A);
     } else {
-      add_location(&regs->b, addr, &before);
+      add_location(mutable_value(regs, REG_B), addr, &before);
     }
     break;
   case OP_LDX:
@@ -2041,7 +2099,7 @@ static int execute(Registers *regs, const Line *line)
   return changes;
 }
 
-static bool merge_register(Register *reg, const Register *src)
+static bool merge_value(Value *reg, const Value *src)
 {
   bool changed = false;
   if (reg->imm.expr.symbol && !same_immediate(reg->imm, src->imm)) {
@@ -2060,6 +2118,34 @@ static bool merge_register(Register *reg, const Register *src)
   }
   changed |= n != reg->nlocations;
   reg->nlocations = n;
+  return changed;
+}
+
+// A=B on both paths keeps A and B in one Value.
+static bool merge_values(Registers *regs, const Registers *src)
+{
+  Value values[MAX_VALUES] = {0};
+  int n = 0;
+  bool changed = false;
+
+  for (int i = 0; i < MAX_VALUES; i++) {
+    const Value *a = &regs->values[i];
+    for (int j = 0; j < MAX_VALUES; j++) {
+      const Value *b = &src->values[j];
+      int common = a->regs & b->regs;
+      if (!common) {
+        continue;
+      }
+
+      assert(n < MAX_VALUES);
+      Value *v = &values[n++];
+      *v = *a;
+      v->regs = common;
+      changed |= common != a->regs;
+      changed |= merge_value(v, b);
+    }
+  }
+  memcpy(regs->values, values, sizeof(values));
   return changed;
 }
 
@@ -2098,20 +2184,13 @@ static bool merge_registers(Line *label, const Registers *src)
     }
     return true;
   }
-  bool changed = merge_register(&regs->a, &src->a);
-  changed |= merge_register(&regs->b, &src->b);
-  changed |= merge_register(&regs->xh, &src->xh);
-  changed |= merge_register(&regs->xl, &src->xl);
+  bool changed = merge_values(regs, src);
   if ((regs->n_regs & ~src->n_regs) || (regs->z_regs & ~src->z_regs)
       || (regs->clear_flags & ~src->clear_flags) || (regs->set_flags & ~src->set_flags)) {
     regs->n_regs &= src->n_regs;
     regs->z_regs &= src->z_regs;
     regs->clear_flags &= src->clear_flags;
     regs->set_flags &= src->set_flags;
-    changed = true;
-  }
-  if (regs->ab_equal && !src->ab_equal) {
-    regs->ab_equal = false;
     changed = true;
   }
   if (regs->x_sp_known && (!src->x_sp_known || regs->x_sp_offset != src->x_sp_offset)) {
@@ -2123,26 +2202,25 @@ static bool merge_registers(Line *label, const Registers *src)
 
 static void record_equal(Registers *regs, const Line *cmp)
 {
-  if ((regs->z_regs & A) && !regs->a.value_known) {
-    regs->a.value_known = true;
-    regs->a.value = 0;
+  Immediate zero = {.kind = IMM_BYTE};
+  if (regs->z_regs & A) {
+    add_immediate(mutable_value(regs, REG_A), zero);
   }
-  if ((regs->z_regs & B) && !regs->b.value_known) {
-    regs->b.value_known = true;
-    regs->b.value = 0;
+  if (regs->z_regs & B) {
+    add_immediate(mutable_value(regs, REG_B), zero);
   }
   if (regs->z_regs & X) {
-    add_immediate(&regs->xh, (Immediate){.kind = IMM_BYTE});
-    add_immediate(&regs->xl, (Immediate){.kind = IMM_BYTE});
+    add_immediate(mutable_value(regs, REG_XH), zero);
+    add_immediate(mutable_value(regs, REG_XL), zero);
   }
   if (!cmp || is_register_barrier(cmp)) {
     return;
   }
-  Register *reg;
+  Value *reg;
   if (cmp->op == OP_CMPA) {
-    reg = &regs->a;
+    reg = mutable_value(regs, REG_A);
   } else if (cmp->op == OP_CMPB) {
-    reg = &regs->b;
+    reg = mutable_value(regs, REG_B);
   } else if (cmp->op == OP_CPX) {
     record_x(regs, cmp);
     return;
@@ -2161,7 +2239,7 @@ static void record_equal(Registers *regs, const Line *cmp)
 
 static bool analyze_lines(Line *head)
 {
-  Registers regs = {0};
+  Registers regs = initial_registers;
   bool reached = false;
   bool changed = false;
 
@@ -2180,7 +2258,7 @@ static bool analyze_lines(Line *head)
 
     if (line->entry) {
       reached = true;
-      regs = (Registers){0};
+      regs = initial_registers;
     }
     if (!reached) {
       continue;
@@ -2189,13 +2267,13 @@ static bool analyze_lines(Line *head)
     Flow flow = instructions[line->op].flow;
     reached = flow != JUMP && flow != RETURN;
     if (is_register_barrier(line)) {
-      regs = (Registers){0};
+      regs = initial_registers;
       continue;
     }
 
     line->before = regs;
     if (flow == CALL || flow == INTERRUPT) {
-      regs = (Registers){0};
+      regs = initial_registers;
       continue;
     }
     line->changes = execute(&regs, line);
@@ -2218,7 +2296,7 @@ static void analyze_registers(Line *head)
 {
   mark_entries(head);
   for (Line *line = head; line; line = line->next) {
-    line->before = (Registers){0};
+    line->before = initial_registers;
     line->changes = ALL | MEM;
     line->reached = line->entry;
   }
@@ -2274,29 +2352,31 @@ static void analyze_liveness(Line *tail)
 // Check the register value only. The caller checks the flags.
 static bool is_reload(const Line *line, const Registers *regs)
 {
-  const Register *reg;
+  const Value *reg;
   Address addr;
   switch (line->op) {
   case OP_CLRA:
-    return regs->a.value_known && regs->a.value == 0;
+    reg = value_of(regs, REG_A);
+    return reg->value_known && reg->value == 0;
   case OP_CLRB:
-    return regs->b.value_known && regs->b.value == 0;
+    reg = value_of(regs, REG_B);
+    return reg->value_known && reg->value == 0;
   case OP_LDAA:
-    reg = &regs->a;
+    reg = value_of(regs, REG_A);
     break;
   case OP_LDAB:
-    reg = &regs->b;
+    reg = value_of(regs, REG_B);
     break;
   case OP_LDX:
     if (line->mode == IMMEDIATE) {
       Immediate high, low;
       return parse_imm16(line, &high, &low)
-          && has_immediate(&regs->xh, high)
-          && has_immediate(&regs->xl, low);
+          && has_immediate(value_of(regs, REG_XH), high)
+          && has_immediate(value_of(regs, REG_XL), low);
     }
     return parse_location(line, &addr)
-        && has_location(&regs->xh, addr)
-        && has_location(&regs->xl, next_byte(addr));
+        && has_location(value_of(regs, REG_XH), addr)
+        && has_location(value_of(regs, REG_XL), next_byte(addr));
   default:
     return false;
   }
@@ -2407,7 +2487,10 @@ static void dump_register_state(const Line *line)
   for (; line; line = line->next) {
     const Registers *regs = &line->before;
     printf("%d|%s|%s", line->lineno, line->mnemonic, line->operand);
-    const Register *list[] = {&regs->a, &regs->b, &regs->xh, &regs->xl};
+    const Value *list[] = {
+      value_of(regs, REG_A), value_of(regs, REG_B),
+      value_of(regs, REG_XH), value_of(regs, REG_XL),
+    };
     const char *names[] = {"A", "B", "XH", "XL"};
     for (int i = 0; i < 4; i++) {
       const char *name = names[i];
@@ -2427,7 +2510,7 @@ static void dump_register_state(const Line *line)
         }
       }
     }
-    if (regs->ab_equal) {
+    if (value_of(regs, REG_A) == value_of(regs, REG_B)) {
       printf("|A=B");
     }
     if (regs->x_sp_known) {

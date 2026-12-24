@@ -1,0 +1,5 @@
+	ldaa	foo
+	tab
+	staa	bar
+	stab	result
+	rts
