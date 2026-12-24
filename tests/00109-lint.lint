@@ -1,2 +1,3 @@
 line 11: warning: missing @call for late
 line 15: warning: conflicting @call for other
+line 1: warning: load: missing input A

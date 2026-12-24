@@ -49,6 +49,7 @@ static bool set_option(Options *opts, const char *name, const char *value)
 }
 
 typedef struct Line Line;
+typedef struct Call Call;
 
 typedef struct {
   const char *symbol;
@@ -129,6 +130,7 @@ struct Line {
   int lineno;
   bool unsupported;
   Line *export_line;
+  const Call *call;
   bool has_other_refs;
   int branch_count;
   bool locked;
@@ -434,8 +436,6 @@ static void add_rule_line(Rule *rule, Program *part, char *p, int lineno, bool *
   }
   append_line(part, line);
 }
-
-typedef struct Call Call;
 
 struct Call {
   Call *next;
@@ -952,7 +952,7 @@ static bool lint_call(const Line *line)
   return true;
 }
 
-static int lint(Line *head)
+static int collect_calls(Line *head)
 {
   bool code = false;
   int status = 0;
@@ -973,8 +973,12 @@ static int lint(Line *head)
       code = false;
       break;
     case OP_LABEL:
-      if (code && line->export_line && !lint_call(line->export_line)) {
-        status = 1;
+      if (code && line->export_line) {
+        if (!lint_call(line->export_line)) {
+          status = 1;
+          break;
+        }
+        line->call = find_call(line->label);
       }
       break;
     default:
@@ -984,14 +988,14 @@ static int lint(Line *head)
   return status;
 }
 
-static void dump_register_mask(int mask)
+static void dump_register_mask(FILE *fp, int mask)
 {
   const char *names = "ABSXHNZVCI";
   const int bits[] = {A, B, S, X, H, N, Z, V, C, I};
 
   for (int i = 0; names[i]; i++) {
     if (mask & bits[i]) {
-      putchar(names[i]);
+      fputc(names[i], fp);
     }
   }
 }
@@ -1020,9 +1024,9 @@ static void dump(Line *line)
         printf("/%d", ins->cycles[mode] + instructions[OP_JMP].cycles[EXTENDED]);
       }
       putchar('|');
-      dump_register_mask(registers_read(line));
+      dump_register_mask(stdout, registers_read(line));
       putchar('|');
-      dump_register_mask(ins->write);
+      dump_register_mask(stdout, ins->write);
       printf("|%s", flows[ins->flow]);
       if (ins->flow == BXX || ins->flow == JXX) {
         printf("|%s", instructions[invert_branch(line->op)].name);
@@ -1301,16 +1305,16 @@ static bool try_remove_unreachable(Program *prog, Line *line)
   return true;
 }
 
-static int live_at_call(const Line *line, int live)
+static int live_at_call(const Line *line, int live, int unknown)
 {
   if (line->mode == INDEXED || !*line->operand || *skip_symbol(line->operand)) {
-    return ALL;
+    return registers_read(line) | unknown;
   }
   const Call *call = find_call(line->operand);
   if (!call && instructions[line->op].flow == CALL) {
     call = default_call;
   }
-  return call ? S | call->in | (live & call->keeps) : ALL;
+  return call ? S | call->in | (live & call->keeps) : unknown;
 }
 
 static bool is_register_barrier(const Line *line)
@@ -2479,30 +2483,27 @@ static void analyze_registers(Line *head)
   }
 }
 
-static bool analyze_liveness_lines(Line *tail)
+static bool analyze_liveness_lines(Line *tail, int live_at_return)
 {
-  int live_at_return = ALL;
-  if (default_call) {
-    live_at_return = S | default_call->out | default_call->keeps;
-  }
-  int live = ALL;
+  int unknown = options.mode == MODE_LINT ? 0 : ALL;
+  int live = unknown;
   bool changed = false;
 
   for (Line *line = tail; line; line = line->prev) {
     const Instruction *ins = &instructions[line->op];
     bool barrier = is_register_barrier(line) || ins->flow == INTERRUPT;
     if (barrier || ins->flow == RETURN) {
-      live = ALL;
+      live = unknown;
     } else if (ins->flow == JUMP) {
       if (line->target) {
         live = line->target->live;
       } else if (line->op == OP_JMP) {
-        live = live_at_call(line, live_at_return);
+        live = live_at_call(line, live_at_return, unknown);
       } else {
-        live = ALL;
+        live = unknown;
       }
     } else if (ins->flow == BXX || ins->flow == JXX) {
-      live |= line->target ? line->target->live : ALL;
+      live |= line->target ? line->target->live : unknown;
     }
     if (line->op == OP_LABEL && line->live != live) {
       changed = true;
@@ -2515,7 +2516,7 @@ static bool analyze_liveness_lines(Line *tail)
     if (line->op == OP_RTS) {
       live = live_at_return;
     } else if (ins->flow == CALL) {
-      live = live_at_call(line, live);
+      live = live_at_call(line, live, unknown);
     } else {
       live = registers_read(line) | (live & ~ins->write);
     }
@@ -2523,15 +2524,35 @@ static bool analyze_liveness_lines(Line *tail)
   return changed;
 }
 
-static void analyze_liveness(Line *tail)
+static void analyze_liveness(Line *tail, int live_at_return)
 {
   for (Line *line = tail; line; line = line->prev) {
     line->live = 0;
   }
 
-  while (analyze_liveness_lines(tail)) {
+  while (analyze_liveness_lines(tail, live_at_return)) {
     // Repeat until label inputs stop changing.
   }
+}
+
+static int lint(Program *prog)
+{
+  int status = collect_calls(prog->head);
+  for (Line *entry = prog->head; entry; entry = entry->next) {
+    const Call *call = entry->call;
+    if (!call) {
+      continue;
+    }
+    analyze_liveness(prog->tail, S | call->out);
+    int missing = entry->live & (A | B | X | HNZVC) & ~call->in;
+    if (missing) {
+      fprintf(stderr, "line %d: warning: %s: missing input ",
+              entry->export_line->lineno, call->name);
+      dump_register_mask(stderr, missing);
+      fputc('\n', stderr);
+    }
+  }
+  return status;
 }
 
 // Check the register value only. The caller checks the flags.
@@ -2981,6 +3002,10 @@ static bool move_transfer(Program *prog)
 
 static void optimize(Program *prog)
 {
+  int live_at_return = ALL;
+  if (default_call) {
+    live_at_return = S | default_call->out | default_call->keeps;
+  }
   and0_to_lda0(prog);
 
   for (;;) {
@@ -2990,7 +3015,7 @@ static void optimize(Program *prog)
       continue;
     }
 
-    analyze_liveness(prog->tail);
+    analyze_liveness(prog->tail, live_at_return);
     if (merge_compares(prog)) {
       continue;
     }
@@ -3142,7 +3167,7 @@ int main(int argc, char **argv)
 
   switch (options.mode) {
   case MODE_LINT:
-    return lint(prog.head);
+    return lint(&prog);
   case MODE_DUMP_REGISTERS:
     analyze_registers(prog.head);
     dump_register_state(prog.head);

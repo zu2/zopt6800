@@ -1,0 +1,6 @@
+line 1: warning: add: missing input C
+line 2: warning: pass: missing input A
+line 3: warning: test: missing input A
+line 4: warning: indirect: missing input X
+line 5: warning: tail: missing input X
+line 6: warning: caller: missing input B
