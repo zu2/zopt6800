@@ -1,0 +1,6 @@
+;@call load in X out @long keeps A,X
+;@call save in X,@long out none
+
+	inca
+=
+	inca

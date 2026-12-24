@@ -29,10 +29,22 @@ check()
 {
     base=${1%.s}
     expected=$base.fail
+    want=1
+    if [ -f "$base.lint" ]; then
+        expected=$base.lint
+        want=0
+    elif [ -f "$base.lint.fail" ]; then
+        expected=$base.lint.fail
+    fi
     if [ -f "$expected" ]; then
+        input=$1
+        set --
+        if [ "$expected" != "$base.fail" ]; then
+            set -- --lint
+        fi
         status=0
-        run < "$1" > "$tmp/out" 2> "$tmp/err" || status=$?
-        test "$status" -eq 1 || return 1
+        run "$@" < "$input" > "$tmp/out" 2> "$tmp/err" || status=$?
+        test "$status" -eq "$want" || return 1
         test ! -s "$tmp/out" || return 1
         diff -u "$expected" "$tmp/err" || return 1
         return 0

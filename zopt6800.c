@@ -16,6 +16,7 @@ typedef enum {
   MODE_OPTIMIZE,
   MODE_DUMP,
   MODE_DUMP_REGISTERS,
+  MODE_LINT,
 } Mode;
 
 typedef struct {
@@ -127,7 +128,7 @@ struct Line {
   Line *next;
   int lineno;
   bool unsupported;
-  bool exported;
+  Line *export_line;
   bool has_other_refs;
   int branch_count;
   bool locked;
@@ -822,7 +823,7 @@ static void resolve_reference(Line *line, Line *label)
   Flow flow = instructions[line->op].flow;
 
   if (line->op == OP_EXPORT) {
-    label->exported = true;
+    label->export_line = line;
   } else if (flow == BXX || flow == JXX || flow == JUMP) {
     set_target(line, label);
   } else {
@@ -911,6 +912,60 @@ static void resolve_labels(Line *head)
   free(labels);
 }
 
+static bool lint_call(const Line *line)
+{
+  const char *p = line->comment;
+  if (strncmp(p, ";@call", 6) || (p[6] && p[6] != ' ' && p[6] != '\t')) {
+    fprintf(stderr, "line %d: warning: missing @call for %s\n", line->lineno, line->operand);
+    return true;
+  }
+
+  Call call = {0};
+  char *args = strdup(p + 6);
+  if (!args) {
+    perror("strdup");
+    exit(1);
+  }
+  bool valid = parse_call(&call, args);
+  free(args);
+  if (!valid) {
+    fprintf(stderr, "line %d: invalid @call for %s\n", line->lineno, line->operand);
+  }
+  return valid;
+}
+
+static int lint(Line *head)
+{
+  bool code = false;
+  int status = 0;
+  for (Line *line = head; line; line = line->next) {
+    switch (line->op) {
+    case OP_CODE:
+      code = true;
+      break;
+    case OP_ABS:
+    case OP_DATA:
+    case OP_BSS:
+    case OP_DISCARD:
+    case OP_COMMON:
+    case OP_ZP:
+    case OP_LITERAL:
+    case OP_COMMONDATA:
+    case OP_BUFFERS:
+      code = false;
+      break;
+    case OP_LABEL:
+      if (code && line->export_line && !lint_call(line->export_line)) {
+        status = 1;
+      }
+      break;
+    default:
+      break;
+    }
+  }
+  return status;
+}
+
 static void dump_register_mask(int mask)
 {
   const char *names = "ABSXHNZVCI";
@@ -955,7 +1010,7 @@ static void dump(Line *line)
         printf("|%s", instructions[invert_branch(line->op)].name);
       }
     }
-    if (line->exported) {
+    if (line->export_line) {
       printf("|exported");
     }
     if (line->target) {
@@ -1650,7 +1705,7 @@ static bool remove_unused_labels(Program *prog)
   Line *next;
   for (Line *line = prog->head; line; line = next) {
     next = line->next;
-    if (!is_resolvable_label(line) || line->branch_count || line->exported
+    if (!is_resolvable_label(line) || line->branch_count || line->export_line
         || line->has_other_refs || line->locked || !strncmp(line->comment, ";@", 2)) {
       continue;
     }
@@ -2272,7 +2327,7 @@ static void mark_entries(Line *head)
 
   for (Line *line = head; line; line = line->next) {
     if (line->op == OP_LABEL && (indirect || !line->branch_count
-        || line->exported || line->has_other_refs || !is_resolvable_label(line))) {
+        || line->export_line || line->has_other_refs || !is_resolvable_label(line))) {
       line->entry = true;
     }
     if (line->target && is_register_barrier(line)) {
@@ -2974,7 +3029,7 @@ static void output(Line *line)
 
 static void usage(void)
 {
-  fprintf(stderr, "usage: zopt6800 [--dump | --dump-registers] "
+  fprintf(stderr, "usage: zopt6800 [--dump | --dump-registers | --lint] "
                   "[-f[no-]move-tsx] [rules ...]\n");
   exit(2);
 }
@@ -2983,6 +3038,7 @@ static void parse_options(int argc, char **argv)
 {
   static const struct option long_options[] = {
     {"dump-registers", no_argument, NULL, 'R'},
+    {"lint", no_argument, NULL, 'l'},
     {"dump", no_argument, NULL, 'd'},
     {NULL, 0, NULL, 0}
   };
@@ -2992,6 +3048,9 @@ static void parse_options(int argc, char **argv)
   while ((c = getopt_long(argc, argv, "f:", long_options, NULL)) != -1) {
     Mode mode;
     switch (c) {
+    case 'l':
+      mode = MODE_LINT;
+      break;
     case 'R':
       mode = MODE_DUMP_REGISTERS;
       break;
@@ -3039,7 +3098,7 @@ int main(int argc, char **argv)
   mark_locked_lines(prog.head);
   for (int i = optind; i < argc; i++) {
     Rule *rules = read_rule_file(argv[i]);
-    if (!rules) {
+    if (!rules || options.mode == MODE_LINT) {
       continue;
     }
     int pass = 0;
@@ -3056,6 +3115,8 @@ int main(int argc, char **argv)
   resolve_labels(prog.head);
 
   switch (options.mode) {
+  case MODE_LINT:
+    return lint(prog.head);
   case MODE_DUMP_REGISTERS:
     analyze_registers(prog.head);
     dump_register_state(prog.head);
