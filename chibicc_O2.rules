@@ -1,0 +1,146 @@
+	jsr __tfr_dx
+=
+	stab @tmp1+1
+	staa @tmp1
+	ldx @tmp1
+
+	jsr __load8
+=
+	stab @tmp1+1
+	staa @tmp1
+	ldx @tmp1
+	ldab 0,x
+
+	stab %1+1
+	staa %1
+	stab @tmp1+1
+	staa @tmp1
+	ldx @tmp1
+=
+	stab %1+1
+	staa %1
+	ldx %1
+
+	stab %2,x
+	staa %1,x
+	stab @tmp1+1
+	staa @tmp1
+	ldx @tmp1
+=
+	stab %2,x
+	staa %1,x
+	ldx %1,x
+
+# PRE_INCDEC
+
+	ldab %1+1
+	ldaa %1
+	addb #<2
+	adca #>2
+	stab %1+1
+	staa %1
+	ldx %1
+=
+	ldx %1
+	inx
+	inx
+	stx %1
+
+	ldab %1+1
+	ldaa %1
+	subb #<2
+	sbca #>2
+	stab %1+1
+	staa %1
+	ldx %1
+=
+	ldx %1
+	dex
+	dex
+	stx %1
+
+# 32bit operation
+
+	jsr __push32
+=
+	ldab @long+3
+	pshb
+	ldab @long+2
+	pshb
+	ldab @long+1
+	pshb
+	ldab @long
+	pshb
+
+	jsr __push32x
+=
+	ldab 3,x
+	pshb
+	ldab 2,x
+	pshb
+	ldab 1,x
+	pshb
+	ldab 0,x
+	pshb
+
+	jsr __load32x
+=
+	ldab 3,x
+	stab @long+3
+	ldab 2,x
+	stab @long+2
+	ldab 1,x
+	stab @long+1
+	ldab 0,x
+	stab @long+0
+
+	jsr __xor32x
+=
+	ldab @long+3
+	eorb 3,x
+	stab @long+3
+	ldab @long+2
+	eorb 2,x
+	stab @long+2
+	ldab @long+1
+	eorb 1,x
+	stab @long+1
+	ldab @long
+	eorb 0,x
+	stab @long+0
+
+	jsr __xor32x_store32x
+=
+	ldab @long+3
+	eorb 3,x
+	stab 3,x
+	stab @long+3
+	ldab @long+2
+	eorb 2,x
+	stab 2,x
+	stab @long+2
+	ldab @long+1
+	eorb 1,x
+	stab 1,x
+	stab @long+1
+	ldab @long
+	eorb 0,x
+	stab 0,x
+	stab @long+0
+
+	pshb
+	psha
+	ldab %2,x
+	ldaa %1,x
+	addb #<%3
+	adca #>%3
+	tsx
+	addb 1,x
+	adca 0,x
+	ins
+	ins
+=
+	addb %2,x
+	adca %1,x
+	addb #<%3
+	adca #>%3
