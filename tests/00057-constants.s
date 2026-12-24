@@ -61,3 +61,8 @@ L2:	ldab #6
 	staa d
 	ldaa #19
 	rts
+
+	ldaa #0
+	adda #1
+	ldab #1
+	aba

@@ -8,8 +8,6 @@
 	decb
 	inca
 	incb
-	clra
-	clrb
 	coma
 	comb
 	aba

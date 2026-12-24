@@ -2564,8 +2564,10 @@ static void dump_register_state(const Line *line)
   }
 }
 
-static void shorten_instructions(Program *prog)
+static bool shorten_instructions(Program *prog)
 {
+  bool changed = false;
+
   // Shortening preserves A and B, so Line.before remains valid for shorter_load().
   for (Line *line = prog->head; line; line = line->next) {
     if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
@@ -2597,12 +2599,14 @@ static void shorten_instructions(Program *prog)
     }
 
     if (op != OP_NONE) {
+      changed = true;
       line->op = op;
       line->mnemonic = instructions[op].name;
       line->operand = "";
       line->mode = INHERENT;
     }
   }
+  return changed;
 }
 
 // Count [first, end) using the maximum size of each Jxx.
@@ -2881,10 +2885,12 @@ static void optimize(Program *prog)
     if (remove_dead_writes(prog)) {
       continue;
     }
+    if (shorten_instructions(prog)) {
+      continue;
+    }
     break;
   }
 
-  shorten_instructions(prog);
   shorten_jumps(prog);
 }
 

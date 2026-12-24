@@ -62,3 +62,8 @@ L2:
 	staa	d
 	deca
 	rts
+
+	clra
+	inca
+	tab
+	aba
