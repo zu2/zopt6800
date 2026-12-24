@@ -1894,11 +1894,70 @@ static bool has_immediate(const Value *reg, Immediate imm)
   return reg->value_known && reg->value == imm.expr.value;
 }
 
-static void record_imm(Value *reg, const Line *line)
+// Each immediate or location belongs to at most one Value.
+static void unify_values(Value *dst, Value *src)
 {
-  Immediate imm;
-  if (parse_imm(line, &imm)) {
-    add_immediate(reg, imm);
+  if (dst == src) {
+    return;
+  }
+  dst->regs |= src->regs;
+  src->regs = 0;
+  if (!dst->value_known && src->value_known) {
+    dst->value_known = true;
+    dst->value = src->value;
+  }
+  if (!dst->imm.expr.symbol) {
+    dst->imm = src->imm;
+  }
+  for (int i = 0; i < src->nlocations && dst->nlocations < MAX_LOCATIONS; i++) {
+    dst->locations[dst->nlocations++] = src->locations[i];
+  }
+}
+
+static void record_immediate(Registers *regs, int reg, Immediate imm)
+{
+  Value *v = mutable_value(regs, reg);
+  for (int i = 0; i < MAX_VALUES; i++) {
+    Value *other = &regs->values[i];
+    if (other->regs && has_immediate(other, imm)) {
+      unify_values(other, v);
+      return;
+    }
+  }
+  add_immediate(v, imm);
+}
+
+static void record_number(Registers *regs, int reg, uint8_t value)
+{
+  record_immediate(regs, reg, (Immediate){.kind = IMM_BYTE, .expr.value = value});
+}
+
+static void record_location(Registers *regs, int reg, Address addr)
+{
+  Value *v = mutable_value(regs, reg);
+  for (int i = 0; i < MAX_VALUES; i++) {
+    Value *other = &regs->values[i];
+    if (other->regs && has_location(other, addr)) {
+      unify_values(other, v);
+      return;
+    }
+  }
+  add_location(v, addr, regs);
+}
+
+static void record_byte(Registers *regs, int reg, const Line *line)
+{
+  if (line->mode == IMMEDIATE) {
+    Immediate imm;
+    if (parse_imm(line, &imm)) {
+      record_immediate(regs, reg, imm);
+    }
+    return;
+  }
+
+  Address addr;
+  if (parse_location(line, &addr)) {
+    record_location(regs, reg, addr);
   }
 }
 
@@ -1907,16 +1966,16 @@ static void record_x(Registers *regs, const Line *line)
   if (line->mode == IMMEDIATE) {
     Immediate high, low;
     if (parse_imm16(line, &high, &low)) {
-      add_immediate(mutable_value(regs, REG_XH), high);
-      add_immediate(mutable_value(regs, REG_XL), low);
+      record_immediate(regs, REG_XH, high);
+      record_immediate(regs, REG_XL, low);
     }
     return;
   }
 
   Address addr;
   if (parse_location(line, &addr)) {
-    add_location(mutable_value(regs, REG_XH), addr, regs);
-    add_location(mutable_value(regs, REG_XL), next_byte(addr), regs);
+    record_location(regs, REG_XH, addr);
+    record_location(regs, REG_XL, next_byte(addr));
   }
 }
 
@@ -1987,7 +2046,6 @@ static int execute(Registers *regs, const Line *line)
     store_memory(regs, line, &before);
   }
 
-  Address addr;
   switch (line->op) {
   case OP_CPX:
     if (is_cpx_zero(line)) {
@@ -2030,54 +2088,28 @@ static int execute(Registers *regs, const Line *line)
     }
     break;
   case OP_CLRA:
-    add_immediate(mutable_value(regs, REG_A), (Immediate){.kind = IMM_BYTE});
+    record_number(regs, REG_A, 0);
     break;
   case OP_CLRB:
-    add_immediate(mutable_value(regs, REG_B), (Immediate){.kind = IMM_BYTE});
+    record_number(regs, REG_B, 0);
     break;
   case OP_INCA:
-  case OP_DECA: {
-    const Value *old = value_of(&before, REG_A);
-    Value *v = mutable_value(regs, REG_A);
-    v->value_known = old->value_known;
-    v->value = (uint8_t)(old->value + (line->op == OP_INCA ? 1 : -1));
-    break;
-  }
+  case OP_DECA:
   case OP_INCB:
   case OP_DECB: {
-    const Value *old = value_of(&before, REG_B);
-    Value *v = mutable_value(regs, REG_B);
-    v->value_known = old->value_known;
-    v->value = (uint8_t)(old->value + (line->op == OP_INCB ? 1 : -1));
+    int reg = (line->op == OP_INCA || line->op == OP_DECA) ? REG_A : REG_B;
+    const Value *old = value_of(&before, reg);
+    if (old->value_known) {
+      int delta = (line->op == OP_INCA || line->op == OP_INCB) ? 1 : -1;
+      record_number(regs, reg, old->value + delta);
+    }
     break;
   }
   case OP_LDAA:
-    if (!(changes & A)) {
-      break;
-    }
-    if (line->mode == IMMEDIATE) {
-      record_imm(mutable_value(regs, REG_A), line);
-    } else if (!parse_location(line, &addr)) {
-      break;
-    } else if (has_location(value_of(&before, REG_B), addr)) {
-      copy_register(regs, REG_A, REG_B);
-    } else {
-      add_location(mutable_value(regs, REG_A), addr, &before);
-    }
+    record_byte(regs, REG_A, line);
     break;
   case OP_LDAB:
-    if (!(changes & B)) {
-      break;
-    }
-    if (line->mode == IMMEDIATE) {
-      record_imm(mutable_value(regs, REG_B), line);
-    } else if (!parse_location(line, &addr)) {
-      break;
-    } else if (has_location(value_of(&before, REG_A), addr)) {
-      copy_register(regs, REG_B, REG_A);
-    } else {
-      add_location(mutable_value(regs, REG_B), addr, &before);
-    }
+    record_byte(regs, REG_B, line);
     break;
   case OP_LDX:
     if (line->mode != INDEXED) {
@@ -2202,38 +2234,31 @@ static bool merge_registers(Line *label, const Registers *src)
 
 static void record_equal(Registers *regs, const Line *cmp)
 {
-  Immediate zero = {.kind = IMM_BYTE};
   if (regs->z_regs & A) {
-    add_immediate(mutable_value(regs, REG_A), zero);
+    record_number(regs, REG_A, 0);
   }
   if (regs->z_regs & B) {
-    add_immediate(mutable_value(regs, REG_B), zero);
+    record_number(regs, REG_B, 0);
   }
   if (regs->z_regs & X) {
-    add_immediate(mutable_value(regs, REG_XH), zero);
-    add_immediate(mutable_value(regs, REG_XL), zero);
+    record_number(regs, REG_XH, 0);
+    record_number(regs, REG_XL, 0);
   }
   if (!cmp || is_register_barrier(cmp)) {
     return;
   }
-  Value *reg;
-  if (cmp->op == OP_CMPA) {
-    reg = mutable_value(regs, REG_A);
-  } else if (cmp->op == OP_CMPB) {
-    reg = mutable_value(regs, REG_B);
-  } else if (cmp->op == OP_CPX) {
+  switch (cmp->op) {
+  case OP_CMPA:
+    record_byte(regs, REG_A, cmp);
+    break;
+  case OP_CMPB:
+    record_byte(regs, REG_B, cmp);
+    break;
+  case OP_CPX:
     record_x(regs, cmp);
-    return;
-  } else {
-    return;
-  }
-  if (cmp->mode == IMMEDIATE) {
-    record_imm(reg, cmp);
-  } else {
-    Address addr;
-    if (parse_location(cmp, &addr)) {
-      add_location(reg, addr, regs);
-    }
+    break;
+  default:
+    break;
   }
 }
 
