@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 #include "instruction.h"
 
 typedef enum {
@@ -527,7 +528,7 @@ static void read_directive(char *p, const char *path, int lineno)
   }
 }
 
-static Rule **read_rule_file(const char *path, Rule **next)
+static Rule *read_rule_file(const char *path)
 {
   FILE *fp = fopen(path, "r");
   if (!fp) {
@@ -538,6 +539,8 @@ static Rule **read_rule_file(const char *path, Rule **next)
   char *input = read_input(fp, path);
   fclose(fp);
 
+  Rule *head = NULL;
+  Rule **next = &head;
   int lineno = 0;
   char *p;
   while ((p = read_rule_line(&input, &lineno))) {
@@ -570,16 +573,6 @@ static Rule **read_rule_file(const char *path, Rule **next)
     }
     *next = rule;
     next = &rule->next;
-  }
-  return next;
-}
-
-static Rule *read_rules(char **paths)
-{
-  Rule *head = NULL;
-  Rule **next = &head;
-  for (; *paths; paths++) {
-    next = read_rule_file(*paths, next);
   }
   return head;
 }
@@ -2979,23 +2972,32 @@ static void parse_options(int argc, char **argv)
 int main(int argc, char **argv)
 {
   parse_options(argc, argv);
-  Rule *rules = read_rules(argv + optind);
-  if (command_options.move_tsx != -1) {
-    options.move_tsx = command_options.move_tsx;
+  for (int i = optind; i < argc; i++) {
+    if (access(argv[i], R_OK) < 0) {
+      perror(argv[i]);
+      exit(1);
+    }
   }
 
   char *input = read_input(stdin, "stdin");
   Program prog = read_lines(input);
 
   mark_locked_lines(prog.head);
-  if (rules) {
+  for (int i = optind; i < argc; i++) {
+    Rule *rules = read_rule_file(argv[i]);
+    if (!rules) {
+      continue;
+    }
     int pass = 0;
     while (apply_rules(&prog, rules)) {
       if (++pass >= MAX_RULE_PASSES) {
-        fprintf(stderr, "external rules did not converge after %d passes\n", pass);
+        fprintf(stderr, "%s: external rules did not converge after %d passes\n", argv[i], pass);
         exit(1);
       }
     }
+  }
+  if (command_options.move_tsx != -1) {
+    options.move_tsx = command_options.move_tsx;
   }
   resolve_labels(prog.head);
 

@@ -1,1 +1,1 @@
-external rules did not converge after 8 passes
+tests/00107-rule-loop.rules: external rules did not converge after 8 passes
