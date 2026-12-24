@@ -1914,17 +1914,62 @@ static void unify_values(Value *dst, Value *src)
   }
 }
 
+static int find_immediate(const Registers *regs, Immediate imm)
+{
+  for (int i = 0; i < MAX_VALUES; i++) {
+    const Value *v = &regs->values[i];
+    if (v->regs && has_immediate(v, imm)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+static int find_location(const Registers *regs, Address addr)
+{
+  for (int i = 0; i < MAX_VALUES; i++) {
+    const Value *v = &regs->values[i];
+    if (v->regs && has_location(v, addr)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+static Value byte_value(const Registers *regs, const Line *line)
+{
+  Value v = {0};
+  if (line->mode == IMMEDIATE) {
+    Immediate imm;
+    if (parse_imm(line, &imm) && imm.kind != IMM_WORD) {
+      int i = find_immediate(regs, imm);
+      if (i >= 0) {
+        return regs->values[i];
+      }
+      add_immediate(&v, imm);
+    }
+  } else {
+    Address addr;
+    if (parse_location(line, &addr)) {
+      int i = find_location(regs, addr);
+      if (i >= 0) {
+        return regs->values[i];
+      }
+      add_location(&v, addr, regs);
+    }
+  }
+  return v;
+}
+
 static void record_immediate(Registers *regs, int reg, Immediate imm)
 {
   Value *v = mutable_value(regs, reg);
-  for (int i = 0; i < MAX_VALUES; i++) {
-    Value *other = &regs->values[i];
-    if (other->regs && has_immediate(other, imm)) {
-      unify_values(other, v);
-      return;
-    }
+  int i = find_immediate(regs, imm);
+  if (i >= 0) {
+    unify_values(&regs->values[i], v);
+  } else {
+    add_immediate(v, imm);
   }
-  add_immediate(v, imm);
 }
 
 static void record_number(Registers *regs, int reg, uint8_t value)
@@ -1935,14 +1980,12 @@ static void record_number(Registers *regs, int reg, uint8_t value)
 static void record_location(Registers *regs, int reg, Address addr)
 {
   Value *v = mutable_value(regs, reg);
-  for (int i = 0; i < MAX_VALUES; i++) {
-    Value *other = &regs->values[i];
-    if (other->regs && has_location(other, addr)) {
-      unify_values(other, v);
-      return;
-    }
+  int i = find_location(regs, addr);
+  if (i >= 0) {
+    unify_values(&regs->values[i], v);
+  } else {
+    add_location(v, addr, regs);
   }
-  add_location(v, addr, regs);
 }
 
 static void record_byte(Registers *regs, int reg, const Line *line)
@@ -2387,11 +2430,9 @@ static bool is_reload(const Line *line, const Registers *regs)
     reg = value_of(regs, REG_B);
     return reg->value_known && reg->value == 0;
   case OP_LDAA:
-    reg = value_of(regs, REG_A);
-    break;
+    return byte_value(regs, line).regs & REG_A;
   case OP_LDAB:
-    reg = value_of(regs, REG_B);
-    break;
+    return byte_value(regs, line).regs & REG_B;
   case OP_LDX:
     if (line->mode == IMMEDIATE) {
       Immediate high, low;
@@ -2405,12 +2446,6 @@ static bool is_reload(const Line *line, const Registers *regs)
   default:
     return false;
   }
-
-  if (line->mode != IMMEDIATE) {
-    return parse_location(line, &addr) && has_location(reg, addr);
-  }
-  Immediate imm;
-  return parse_imm(line, &imm) && has_immediate(reg, imm);
 }
 
 static bool is_redundant_instruction(const Line *line)
