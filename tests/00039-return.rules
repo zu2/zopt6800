@@ -1,2 +1,2 @@
-;@call func none
-;@return C
+;@call default in A,B,X,H,N,Z,V,C out A,B,X,C
+;@call func in A,B,X out A,B,X,C

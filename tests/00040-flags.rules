@@ -1,2 +1,2 @@
-;@call default none
-;@call func CCZ
+;@call default in A,B,X out A,B,X
+;@call func in C,C,Z out none

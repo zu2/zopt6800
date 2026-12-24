@@ -1,3 +1,2 @@
-;@call default none
-;@call half H
-;@return H
+;@call default in A,B,X out A,B,X,H
+;@call half in A,B,X,H out none

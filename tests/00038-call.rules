@@ -1,4 +1,3 @@
-;@call default none
-;@return none
-;@call __lt8u C
-;@call __eq8 Z
+;@call default in A,B,X out A,B,X
+;@call __lt8u in C out A,B,Z keeps X
+;@call __eq8 in Z out A,B,Z keeps X

@@ -434,46 +434,79 @@ static void add_rule_line(Rule *rule, Program *part, char *p, int lineno, bool *
   append_line(part, line);
 }
 
-typedef struct CallFlags CallFlags;
+typedef struct Call Call;
 
-struct CallFlags {
-  CallFlags *next;
+struct Call {
+  Call *next;
   const char *name;
-  int flags;
+  int in;
+  int out;
+  int keeps;
 };
 
 static const char *noalias_prefix;
-static CallFlags *calls;
-static int default_flags = -1;
-static int return_flags = -1;
+static Call *calls;
+static Call *default_call;
 
 static char *skip_symbol(char *p);
 
-static bool read_flag_directive(char *p)
+static Call *find_call(const char *name)
 {
-  char *directive = strtok(p, " \t");
-  char *name = NULL;
-  int *dest = &return_flags;
-  if (!strcmp(directive, ";@call")) {
-    name = strtok(NULL, " \t");
-    if (!name || *skip_symbol(name)) {
+  for (Call *c = calls; c; c = c->next) {
+    if (!strcmp(c->name, name)) {
+      return c;
+    }
+  }
+  return NULL;
+}
+
+static bool parse_call(Call *call, char *p)
+{
+  const char *sep = " \t,";
+  int *list = NULL;
+  bool empty = false;
+
+  call->in = call->out = call->keeps = -1;
+  for (char *word = strtok(p, sep); word; word = strtok(NULL, sep)) {
+    int *field = NULL;
+    if (!strcmp(word, "in")) {
+      field = &call->in;
+    } else if (!strcmp(word, "out")) {
+      field = &call->out;
+    } else if (!strcmp(word, "keeps")) {
+      field = &call->keeps;
+    }
+    if (field) {
+      if (empty || *field != -1) {
+        return false;
+      }
+      list = field;
+      *list = 0;
+      empty = true;
+      continue;
+    }
+    if (!list) {
       return false;
     }
-    dest = &default_flags;
-  } else if (strcmp(directive, ";@return")) {
-    char *value = strtok(NULL, " \t");
-    return value && !strtok(NULL, " \t") && set_option(&options, directive + 2, value);
-  }
-
-  char *mask = strtok(NULL, " \t");
-  if (!mask || strtok(NULL, " \t")) {
-    return false;
-  }
-  int flags = 0;
-  if (strcmp(mask, "none") && strcmp(mask, "-")) {
-    for (; *mask; mask++) {
+    if (!strcmp(word, "none")) {
+      if (!empty) {
+        return false;
+      }
+      list = NULL;
+    } else if (*word == '@') {
+      // Accept memory names without tracking their values.
+      if (!word[1] || *skip_symbol(word + 1)) {
+        return false;
+      }
+    } else {
       int bit;
-      switch (*mask) {
+      if (word[1]) {
+        return false;
+      }
+      switch (*word) {
+      case 'A': bit = A; break;
+      case 'B': bit = B; break;
+      case 'X': bit = X; break;
       case 'H': bit = H; break;
       case 'N': bit = N; break;
       case 'Z': bit = Z; break;
@@ -481,29 +514,43 @@ static bool read_flag_directive(char *p)
       case 'C': bit = C; break;
       default: return false;
       }
-      if (flags & bit) {
+      if (*list & bit) {
         return false;
       }
-      flags |= bit;
+      *list |= bit;
     }
+    empty = false;
   }
+  if (call->keeps == -1) {
+    call->keeps = 0;
+  }
+  return !empty && call->in != -1 && call->out != -1 && !(call->out & call->keeps);
+}
 
-  if (name && strcmp(name, "default")) {
-    for (CallFlags *c = calls; c; c = c->next) {
-      if (!strcmp(c->name, name)) {
-        return false;
-      }
-    }
-    CallFlags *c = calloc(1, sizeof(CallFlags));
-    c->name = name;
-    c->flags = flags;
-    c->next = calls;
-    calls = c;
-  } else {
-    if (*dest != -1) {
+static bool read_call(char *p)
+{
+  char *name = skip_space(p);
+  char *end = skip_symbol(name);
+  if (end == name || (*end != ' ' && *end != '\t')) {
+    return false;
+  }
+  *end++ = '\0';
+  Call *call = calloc(1, sizeof(Call));
+  call->name = name;
+  if (!parse_call(call, end)) {
+    return false;
+  }
+  if (!strcmp(name, "default")) {
+    if (default_call) {
       return false;
     }
-    *dest = flags;
+    default_call = call;
+  } else {
+    if (find_call(name)) {
+      return false;
+    }
+    call->next = calls;
+    calls = call;
   }
   return true;
 }
@@ -522,7 +569,16 @@ static void read_directive(char *p, const char *path, int lineno)
     noalias_prefix = prefix + 1;
     return;
   }
-  if (!read_flag_directive(p)) {
+  if (!strncmp(p, ";@call", 6) && (p[6] == ' ' || p[6] == '\t')) {
+    if (!read_call(p + 6)) {
+      fprintf(stderr, "%s:%d: invalid call directive\n", path, lineno);
+      exit(1);
+    }
+    return;
+  }
+  char *directive = strtok(p, " \t");
+  char *value = strtok(NULL, " \t");
+  if (!value || strtok(NULL, " \t") || !set_option(&options, directive + 2, value)) {
     fprintf(stderr, "%s:%d: invalid flag directive\n", path, lineno);
     exit(1);
   }
@@ -1172,22 +1228,20 @@ static bool try_remove_unreachable(Program *prog, Line *line)
   return true;
 }
 
-static int live_at_call_or_return(const Line *line)
+static int live_at_call_or_return(const Line *line, int live)
 {
-  int regs = ALL & ~CCR;
   if (line->op == OP_RTS) {
-    return regs | (return_flags & CCR);
+    return default_call ? S | default_call->out | default_call->keeps : ALL;
   }
   if (instructions[line->op].flow != CALL || line->mode == INDEXED
       || !*line->operand || *skip_symbol(line->operand)) {
     return ALL;
   }
-  for (CallFlags *c = calls; c; c = c->next) {
-    if (!strcmp(c->name, line->operand)) {
-      return regs | c->flags;
-    }
+  const Call *call = find_call(line->operand);
+  if (!call) {
+    call = default_call;
   }
-  return regs | (default_flags & CCR);
+  return call ? S | call->in | (live & call->keeps) : ALL;
 }
 
 static bool is_register_barrier(const Line *line)
@@ -2380,7 +2434,7 @@ static bool analyze_liveness_lines(Line *tail)
       continue;
     }
     if (ins->flow == CALL || ins->flow == RETURN) {
-      live = live_at_call_or_return(line);
+      live = live_at_call_or_return(line, live);
     } else {
       live = registers_read(line) | (live & ~ins->write);
     }

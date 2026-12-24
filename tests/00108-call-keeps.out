@@ -1,0 +1,9 @@
+	ldab	#2
+	jsr	save
+	stab	buf
+	jsr	load
+	stab	buf
+	ldaa	#4
+	jsr	other
+	ldab	#6
+	rts

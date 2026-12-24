@@ -1,0 +1,3 @@
+;@call default in A, out none, keeps B
+;@call save in X, out @long, keeps A,B
+;@call load in X,@long out B
