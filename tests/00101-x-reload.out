@@ -1,0 +1,7 @@
+	ldx	#foo+1
+	stx	ptr
+	staa	ptr+1
+	ldx	ptr
+	stx	0,x
+	stx	result
+	rts

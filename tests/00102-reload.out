@@ -1,0 +1,20 @@
+	tsx
+	stx	ptr
+	ldab	2,x
+	cmpb	#3
+	stab	result
+	rts
+
+	ldx	#foo
+	stx	ptr
+	cmpb	#3
+	stx	result
+	rts
+
+	ldaa	#10
+	cmpa	#20
+	ldaa	#10
+	beq	L1
+	staa	result
+L1:
+	rts
