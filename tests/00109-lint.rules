@@ -1,5 +1,7 @@
 ;@call load in X out @long keeps A,X
 ;@call save in X,@long out none
+;@call other in B out A
+;@call default in A,B,X out A,B,X
 
 	inca
 =

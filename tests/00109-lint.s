@@ -9,3 +9,9 @@ local:	inca
 save:
 late:	rts
 	.export late
+	.export copy ;@call in A out B
+copy:	tab
+	rts
+	.export other ;@call in B out A keeps X
+other:	tba
+	rts

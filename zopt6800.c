@@ -914,9 +914,12 @@ static void resolve_labels(Line *head)
 
 static bool lint_call(const Line *line)
 {
+  const Call *rule = find_call(line->operand);
   const char *p = line->comment;
   if (strncmp(p, ";@call", 6) || (p[6] && p[6] != ' ' && p[6] != '\t')) {
-    fprintf(stderr, "line %d: warning: missing @call for %s\n", line->lineno, line->operand);
+    if (!rule) {
+      fprintf(stderr, "line %d: warning: missing @call for %s\n", line->lineno, line->operand);
+    }
     return true;
   }
 
@@ -930,8 +933,23 @@ static bool lint_call(const Line *line)
   free(args);
   if (!valid) {
     fprintf(stderr, "line %d: invalid @call for %s\n", line->lineno, line->operand);
+    return false;
   }
-  return valid;
+
+  if (!rule) {
+    Call *c = malloc(sizeof(Call));
+    if (!c) {
+      perror("malloc");
+      exit(1);
+    }
+    *c = call;
+    c->name = line->operand;
+    c->next = calls;
+    calls = c;
+  } else if (rule->in != call.in || rule->out != call.out || rule->keeps != call.keeps) {
+    fprintf(stderr, "line %d: warning: conflicting @call for %s\n", line->lineno, line->operand);
+  }
+  return true;
 }
 
 static int lint(Line *head)
