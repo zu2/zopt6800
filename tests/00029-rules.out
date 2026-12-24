@@ -1,4 +1,4 @@
-	ldab	a
+	clrb
 	; note
 	pshb
 	ldaa	c

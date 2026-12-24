@@ -359,6 +359,8 @@ static Program read_lines(char *p)
   return prog;
 }
 
+#define MAX_RULE_PASSES 8
+
 typedef struct Rule Rule;
 struct Rule {
   Rule *next;
@@ -627,8 +629,9 @@ static char *expand_operand(char *operand, Capture *vars)
   return buf;
 }
 
-static void apply_rules(Program *prog, Rule *rules)
+static bool apply_rules(Program *prog, Rule *rules)
 {
+  bool changed = false;
   Program result = {0};
   Line *line = prog->head;
   while (line) {
@@ -656,6 +659,7 @@ static void apply_rules(Program *prog, Rule *rules)
       continue;
     }
 
+    changed = true;
     for (Line *p = rule->replacement.head; p; p = p->next) {
       Line *out = new_line(line->text, line->lineno);
       out->mnemonic = p->mnemonic;
@@ -679,6 +683,7 @@ static void apply_rules(Program *prog, Rule *rules)
     }
   }
   *prog = result;
+  return changed;
 }
 
 static void mark_locked_lines(Line *line)
@@ -2984,7 +2989,13 @@ int main(int argc, char **argv)
 
   mark_locked_lines(prog.head);
   if (rules) {
-    apply_rules(&prog, rules);
+    int pass = 0;
+    while (apply_rules(&prog, rules)) {
+      if (++pass >= MAX_RULE_PASSES) {
+        fprintf(stderr, "external rules did not converge after %d passes\n", pass);
+        exit(1);
+      }
+    }
   }
   resolve_labels(prog.head);
 

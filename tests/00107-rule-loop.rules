@@ -1,0 +1,7 @@
+	inca
+=
+	adda #1
+
+	adda #1
+=
+	inca
