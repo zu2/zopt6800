@@ -79,7 +79,7 @@ typedef struct {
 #define MAX_LOCATIONS 16
 
 typedef struct {
-  const char *imm_text;
+  Immediate imm;
   bool value_known;
   uint16_t value;
   int nlocations;
@@ -1219,37 +1219,44 @@ static Address resolve_address(Address addr, const Registers *regs)
   }
 
   // LDX #_a-1, LDAB 1,X -> _a
-  if (regs->x.imm_text) {
-    Expr x;
-    const char *end = parse_expr(regs->x.imm_text + 1, &x);
-    if (end && !*end) {
-      x.value += addr.expr.value;
-      addr.expr = x;
-      addr.indexed = false;
-      return addr;
-    }
-  }
-  if (regs->x.value_known) {
+  if (regs->x.imm.expr.symbol) {
+    Expr x = regs->x.imm.expr;
+    x.value += addr.expr.value;
+    addr.expr = x;
+    addr.indexed = false;
+  } else if (regs->x.value_known) {
     addr.expr.value += regs->x.value;
     addr.indexed = false;
   }
   return addr;
 }
 
+static bool same_symbol(Expr a, Expr b)
+{
+  if (!a.symbol || !b.symbol) {
+    return a.symbol == b.symbol;
+  }
+  return a.len == b.len && !memcmp(a.symbol, b.symbol, a.len);
+}
+
+static bool same_expr(Expr a, Expr b)
+{
+  return a.value == b.value && same_symbol(a, b);
+}
+
+static bool same_immediate(Immediate a, Immediate b)
+{
+  return a.kind == b.kind && same_expr(a.expr, b.expr);
+}
+
 static bool same_base(Address a, Address b)
 {
-  if (a.indexed != b.indexed) {
-    return false;
-  }
-  if (!a.expr.symbol || !b.expr.symbol) {
-    return a.expr.symbol == b.expr.symbol;
-  }
-  return a.expr.len == b.expr.len && !memcmp(a.expr.symbol, b.expr.symbol, a.expr.len);
+  return a.indexed == b.indexed && same_symbol(a.expr, b.expr);
 }
 
 static bool same_address(Address a, Address b)
 {
-  return same_base(a, b) && a.expr.value == b.expr.value;
+  return a.indexed == b.indexed && same_expr(a.expr, b.expr);
 }
 
 static bool x_is_sp_plus_1(const Registers *regs)
@@ -1549,6 +1556,16 @@ static bool is_compare_branch(const Line *branch)
       || cmp->op == OP_BITA || cmp->op == OP_BITB;
 }
 
+static bool same_operand(const Line *a, const Line *b)
+{
+  if (a->mode == IMMEDIATE) {
+    Immediate x, y;
+    return parse_imm(a, &x) && parse_imm(b, &y) && same_immediate(x, y);
+  }
+  Address x, y;
+  return parse_address(a, &x) && parse_address(b, &y) && same_address(x, y);
+}
+
 static bool try_remove_duplicate_compare(Program *prog, Line *branch)
 {
   if (!is_compare_branch(branch)) {
@@ -1556,7 +1573,7 @@ static bool try_remove_duplicate_compare(Program *prog, Line *branch)
   }
   Line *cmp = branch->prev;
   Line *op = branch->next;
-  if (cmp->op != op->op || strpbrk(cmp->operand, ".*") || strcmp(cmp->operand, op->operand)) {
+  if (cmp->op != op->op || !same_operand(cmp, op)) {
     return false;
   }
   remove_instruction(prog, op);
@@ -1582,9 +1599,7 @@ static bool merge_compares(Program *prog)
       continue;
     }
 
-    uint16_t cmp_value, op_value;
-    if (!parse_imm_value(cmp, &cmp_value) || !parse_imm_value(op, &op_value)
-        || cmp_value != op_value) {
+    if (!same_operand(cmp, op)) {
       continue;
     }
 
@@ -1767,14 +1782,17 @@ static bool is_cpx_zero(const Line *line)
 
 static void record_imm(Register *reg, const Line *line)
 {
-  uint16_t value;
-  if (parse_imm_value(line, &value)) {
-    if (!reg->value_known) {
-      reg->value_known = true;
-      reg->value = value;
+  Immediate imm;
+  if (!parse_imm(line, &imm)) {
+    return;
+  }
+  if (imm.expr.symbol) {
+    if (!reg->imm.expr.symbol) {
+      reg->imm = imm;
     }
-  } else if (!reg->imm_text) {
-    reg->imm_text = line->operand;
+  } else if (!reg->value_known) {
+    reg->value_known = true;
+    reg->value = imm.expr.value;
   }
 }
 
@@ -1951,8 +1969,8 @@ static int execute(Registers *regs, const Line *line)
 static bool merge_register(Register *reg, const Register *src)
 {
   bool changed = false;
-  if (reg->imm_text && (!src->imm_text || strcmp(reg->imm_text, src->imm_text))) {
-    reg->imm_text = NULL;
+  if (reg->imm.expr.symbol && !same_immediate(reg->imm, src->imm)) {
+    reg->imm = (Immediate){0};
     changed = true;
   }
   if (reg->value_known && (!src->value_known || reg->value != src->value)) {
@@ -2202,11 +2220,14 @@ static bool is_reload(const Line *line, const Registers *regs)
     Address addr;
     return parse_location(line, &addr) && has_location(reg, addr);
   }
-  uint16_t value;
-  if (parse_imm_value(line, &value)) {
-    return reg->value_known && reg->value == value;
+  Immediate imm;
+  if (!parse_imm(line, &imm)) {
+    return false;
   }
-  return reg->imm_text && !strcmp(reg->imm_text, line->operand);
+  if (imm.expr.symbol) {
+    return same_immediate(reg->imm, imm);
+  }
+  return reg->value_known && reg->value == imm.expr.value;
 }
 
 static bool is_redundant_instruction(const Line *line)
