@@ -28,7 +28,7 @@
 	.code
 	stab	_a
 	staa	@_a
-	ldab	_a
+	tab
 	clra
 
 	.code

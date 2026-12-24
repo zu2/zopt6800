@@ -1522,44 +1522,48 @@ static void and0_to_lda0(Program *prog)
   }
 }
 
-static Opcode shorter_load(const Line *line, int value)
+static Opcode shorter_load(const Line *line, const Value *src)
 {
+  if (src->value_known && src->value == 0 && !(line->live & C)) {
+    return line->op == OP_LDAA ? OP_CLRA : OP_CLRB;
+  }
+
   const Registers *regs = &line->before;
   const Value *a = value_of(regs, REG_A);
   const Value *b = value_of(regs, REG_B);
   // INC from 127 and DEC from 128 set V. A load clears V.
   if (line->op == OP_LDAA) {
-    if (b->value_known && b->value == value) {
+    if (src->regs & REG_B) {
       return OP_TBA;
     }
-    if (!a->value_known) {
+    if (!src->value_known || !a->value_known) {
       return OP_NONE;
     }
-    if (a->value != 127 && (uint8_t)(a->value + 1) == value) {
+    if (a->value != 127 && (uint8_t)(a->value + 1) == src->value) {
       return OP_INCA;
     }
-    if (a->value != 128 && (uint8_t)(a->value - 1) == value) {
+    if (a->value != 128 && (uint8_t)(a->value - 1) == src->value) {
       return OP_DECA;
     }
   }
   if (line->op == OP_LDAB) {
-    if (a->value_known && a->value == value) {
+    if (src->regs & REG_A) {
       return OP_TAB;
     }
-    if (!b->value_known) {
+    if (!src->value_known || !b->value_known) {
       return OP_NONE;
     }
-    if (b->value != 127 && (uint8_t)(b->value + 1) == value) {
+    if (b->value != 127 && (uint8_t)(b->value + 1) == src->value) {
       return OP_INCB;
     }
-    if (b->value != 128 && (uint8_t)(b->value - 1) == value) {
+    if (b->value != 128 && (uint8_t)(b->value - 1) == src->value) {
       return OP_DECB;
     }
   }
   return OP_NONE;
 }
 
-static void shorten_immediate(Line *line)
+static Opcode shorter_alu(const Line *line, int value)
 {
   static const struct {
     Opcode op;
@@ -1567,8 +1571,6 @@ static void shorten_immediate(Line *line)
     Opcode replacement;
     int flags;
   } rules[] = {
-    {OP_LDAA,   0, OP_CLRA, C},
-    {OP_LDAB,   0, OP_CLRB, C},
     {OP_ADDA,   1, OP_INCA, H | C},
     {OP_ADDB,   1, OP_INCB, H | C},
     {OP_SUBA,   1, OP_DECA, C},
@@ -1581,31 +1583,13 @@ static void shorten_immediate(Line *line)
     {OP_EORB, 255, OP_COMB, C},
   };
 
-  uint16_t value;
-  if (!parse_imm_value(line, &value)) {
-    return;
-  }
-
-  Opcode op = OP_NONE;
   for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
-    if (rules[i].op != line->op || rules[i].value != value) {
-      continue;
+    if (rules[i].op == line->op && rules[i].value == value
+        && !(line->live & rules[i].flags)) {
+      return rules[i].replacement;
     }
-    if (!(line->live & rules[i].flags)) {
-      op = rules[i].replacement;
-    }
-    break;
   }
-  if (op == OP_NONE) {
-    op = shorter_load(line, value);
-  }
-  if (op == OP_NONE) {
-    return;
-  }
-  line->op = op;
-  line->mnemonic = instructions[op].name;
-  line->operand = "";
-  line->mode = INHERENT;
+  return OP_NONE;
 }
 
 static bool remove_unused_labels(Program *prog)
@@ -2584,8 +2568,39 @@ static void shorten_instructions(Program *prog)
 {
   // Shortening preserves A and B, so Line.before remains valid for shorter_load().
   for (Line *line = prog->head; line; line = line->next) {
-    if (!is_register_barrier(line)) {
-      shorten_immediate(line);
+    if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
+      continue;
+    }
+
+    Opcode op;
+    Value src;
+    switch (line->op) {
+    case OP_LDAA:
+    case OP_LDAB:
+      src = byte_value(&line->before, line);
+      op = shorter_load(line, &src);
+      break;
+    case OP_ADDA:
+    case OP_ADDB:
+    case OP_SUBA:
+    case OP_SUBB:
+    case OP_EORA:
+    case OP_EORB:
+      src = byte_value(&line->before, line);
+      if (!src.value_known) {
+        continue;
+      }
+      op = shorter_alu(line, src.value);
+      break;
+    default:
+      continue;
+    }
+
+    if (op != OP_NONE) {
+      line->op = op;
+      line->mnemonic = instructions[op].name;
+      line->operand = "";
+      line->mode = INHERENT;
     }
   }
 }

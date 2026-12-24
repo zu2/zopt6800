@@ -29,7 +29,7 @@ L5:
 	cmpa	buf
 	bne	L6
 	stab	buf
-	ldaa	buf
+	tba
 	staa	result
 L6:
 	rts

@@ -8,6 +8,6 @@
 
 	stab	1,x
 	staa	1,x
-	ldab	1,x
-	ldaa	1,x
+	tab
+	tba
 	rts

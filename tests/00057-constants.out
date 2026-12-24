@@ -51,14 +51,14 @@ L2:
 
 	ldaa	#10
 	staa	a
-	ldab	a
+	tab
 	stab	c
 	incb
 	rts
 
 	ldab	#20
 	stab	b
-	ldaa	b
+	tba
 	staa	d
 	deca
 	rts

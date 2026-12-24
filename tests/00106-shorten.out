@@ -1,0 +1,33 @@
+	ldx	#0
+	stx	@long+2
+	clrb
+	pshb
+	pshb
+	addb	#2
+	rts
+
+	ldx	#0
+	stx	word
+	ldab	word
+	adca	#1
+	rts
+
+	ldx	#$01ff
+	stx	word
+	incb
+	deca
+	comb
+	addb	#2
+	rts
+
+	ldx	#$01ff
+	stx	word
+	addb	word
+	daa
+	eorb	word+1
+	adca	#0
+	rts
+
+	ldaa	#<foo
+	tab
+	rts

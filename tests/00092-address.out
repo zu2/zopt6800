@@ -50,7 +50,7 @@
 	.code
 	staa	0,x
 	adcb	#2
-	ldab	0,x
+	tab
 	stab	$1234
 	clrb
 	rts
