@@ -1782,6 +1782,7 @@ static void record_word_arithmetic(Registers *regs, const Line *line)
 }
 
 // SP-relative expressions
+// PSH decreases SP by one and increases each SP-relative offset by one.
 // TSX / PSHB: X == SP+2
 
 static void adjust_sp(Registers *regs, int delta)
@@ -1794,6 +1795,7 @@ static void adjust_sp(Registers *regs, int delta)
   }
 }
 
+// LDS and TXS replace SP. Discard expressions based on the old SP.
 static void invalidate_sp(Registers *regs)
 {
   for (int i = 0; i < MAX_VALUES; i++) {
@@ -1809,6 +1811,7 @@ static void record_x_sp_offset(Registers *regs, int offset)
 {
   Value *h = mutable_value(regs, REG_XH);
   Value *l = mutable_value(regs, REG_XL);
+  // One Value cannot hold both HIGH and LOW expressions.
   if (h != l) {
     WordExpr x = {.base = BASE_SP, .value = offset};
     h->expr = high_byte(x);
@@ -1824,6 +1827,7 @@ static int execute(Registers *regs, const Line *line)
 
   const Registers before = *regs;
   const Instruction *ins = &instructions[line->op];
+  // LDAB foo with B == [foo] writes B, N, Z, V. Only N, Z, V may change.
   int writes = ins->write;
   int changes = writes;
   if (is_reload(line, &before)) {
@@ -1834,8 +1838,10 @@ static int execute(Registers *regs, const Line *line)
     changes &= ~(A | B);
   }
 
+  // Discard N/Z associations with changed registers.
   regs->n_regs &= ~changes;
   regs->z_regs &= ~changes;
+  // Update flags written by the instruction.
   regs->clear_flags = (regs->clear_flags & ~writes) | ins->clear;
   regs->set_flags = (regs->set_flags & ~writes) | ins->set;
   if (writes & N) {
@@ -1844,6 +1850,7 @@ static int execute(Registers *regs, const Line *line)
   if (writes & Z) {
     regs->z_regs = ins->nz;
   }
+  // Separate changed registers from shared values.
   if (changes & A) {
     new_value(regs, REG_A);
   }
@@ -1855,6 +1862,7 @@ static int execute(Registers *regs, const Line *line)
     new_value(regs, REG_XL);
   }
 
+  // Indexed locations depend on the old X. LDS may discard the stack frame.
   if ((changes & X) || line->op == OP_LDS) {
     for (int i = 0; i < MAX_VALUES; i++) {
       Value *v = &regs->values[i];
@@ -1864,6 +1872,7 @@ static int execute(Registers *regs, const Line *line)
     }
   }
 
+  // Release stack locations before adjusting SP.
   if (line->op == OP_INS || line->op == OP_PULA || line->op == OP_PULB) {
     for (int i = 0; i < MAX_VALUES; i++) {
       Value *v = &regs->values[i];
@@ -1873,10 +1882,12 @@ static int execute(Registers *regs, const Line *line)
     }
   }
 
+  // PSHA and PSHB write below the live stack.
   if ((writes & MEM) && !(writes & S)) {
     store_memory(regs, line, &before);
   }
 
+  // Record instruction results.
   switch (line->op) {
   case OP_CPX:
     if (is_cpx_zero(line)) {
@@ -1957,6 +1968,7 @@ static int execute(Registers *regs, const Line *line)
     record_byte(regs, REG_B, line);
     break;
   case OP_LDX:
+    // LDX 0,X reads through the old X.
     if (line->mode != INDEXED) {
       record_x(regs, line);
     }
@@ -1965,8 +1977,10 @@ static int execute(Registers *regs, const Line *line)
     break;
   }
 
+  // Exclude flags known to be unchanged.
   changes &= ~(before.clear_flags & regs->clear_flags);
   changes &= ~(before.set_flags & regs->set_flags);
+  // TSTB / TSTB: N and Z still reflect the same B.
   if (before.n_regs & regs->n_regs & ~changes) {
     changes &= ~N;
   }
@@ -2872,6 +2886,7 @@ static bool is_redundant_instruction(const Line *line)
 static void mark_dirty(Line *line, int dirty)
 {
   while (line && dirty) {
+    // Propagate each flag only once per instruction.
     dirty &= ~line->dirty;
     if (!dirty || is_register_barrier(line)) {
       return;
@@ -2880,6 +2895,7 @@ static void mark_dirty(Line *line, int dirty)
 
     switch (instructions[line->op].flow) {
     case NORMAL:
+      // A deleted instruction cannot overwrite dirty flags.
       if (!line->remove) {
         dirty &= ~instructions[line->op].write;
       }
@@ -2903,8 +2919,10 @@ static void mark_dirty(Line *line, int dirty)
   }
 }
 
+// CMPB #3 / TSTB / TSTB / BEQ L1: either TSTB can be removed, but not both.
 static bool remove_redundant_instructions(Program *prog)
 {
+  // Fix the candidate set before propagating dirty flags.
   Line *first = NULL;
   for (Line *line = prog->head; line; line = line->next) {
     line->dirty = 0;
@@ -2917,12 +2935,14 @@ static bool remove_redundant_instructions(Program *prog)
     return false;
   }
 
+  // Assume all candidates are removed.
   for (Line *line = first; line; line = line->next) {
     if (line->remove) {
       mark_dirty(line->next, line->changes);
     }
   }
 
+  // Keep candidates that restore a live dirty flag.
   bool changed = false;
   Line *next;
   for (Line *line = first; line; line = next) {
@@ -2933,6 +2953,7 @@ static bool remove_redundant_instructions(Program *prog)
     remove_instruction(prog, line);
     changed = true;
   }
+  // A loop may mark every candidate dirty. Removing one alone is safe.
   if (!changed) {
     remove_instruction(prog, first);
   }
