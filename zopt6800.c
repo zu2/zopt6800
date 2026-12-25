@@ -1901,19 +1901,19 @@ static bool remove_dead_writes(Program *prog)
   return changed;
 }
 
-static bool has_location(const Value *reg, Address addr)
+static bool has_location(const Value *v, Address addr)
 {
-  for (int i = 0; i < reg->nlocations; i++) {
-    if (same_address(reg->locations[i], addr)) {
+  for (int i = 0; i < v->nlocations; i++) {
+    if (same_address(v->locations[i], addr)) {
       return true;
     }
   }
   return false;
 }
 
-static void add_location(Value *reg, Address addr, const Registers *before)
+static void add_location(Value *v, Address addr, const Registers *before)
 {
-  if (reg->nlocations == MAX_LOCATIONS || has_location(reg, addr)) {
+  if (v->nlocations == MAX_LOCATIONS || has_location(v, addr)) {
     return;
   }
   int offset;
@@ -1921,53 +1921,53 @@ static void add_location(Value *reg, Address addr, const Registers *before)
       && (int16_t)(offset + addr.expr.value) < 1) {
     return;
   }
-  reg->locations[reg->nlocations++] = addr;
+  v->locations[v->nlocations++] = addr;
 }
 
-static void invalidate_indexed(Value *reg)
+static void invalidate_indexed(Value *v)
 {
   int n = 0;
-  for (int i = 0; i < reg->nlocations; i++) {
-    Address loc = reg->locations[i];
+  for (int i = 0; i < v->nlocations; i++) {
+    Address loc = v->locations[i];
     if (!loc.indexed) {
-      reg->locations[n++] = loc;
+      v->locations[n++] = loc;
     }
   }
-  reg->nlocations = n;
+  v->nlocations = n;
 }
 
-static void release_stack(Value *reg, const Registers *before)
+static void release_stack(Value *v, const Registers *before)
 {
   int offset;
   if (!get_x_sp_offset(before, &offset)) {
-    invalidate_indexed(reg);
+    invalidate_indexed(v);
     return;
   }
 
   int n = 0;
-  for (int i = 0; i < reg->nlocations; i++) {
-    Address loc = reg->locations[i];
+  for (int i = 0; i < v->nlocations; i++) {
+    Address loc = v->locations[i];
     // INS and PUL release the byte at the old SP + 1.
     if (loc.indexed && (int16_t)(offset + loc.expr.value) <= 1) {
       continue;
     }
-    reg->locations[n++] = loc;
+    v->locations[n++] = loc;
   }
-  reg->nlocations = n;
+  v->nlocations = n;
 }
 
-static void invalidate_store(Value *reg, MemoryRange store,
+static void invalidate_store(Value *v, MemoryRange store,
                              const Registers *before)
 {
   int n = 0;
-  for (int i = 0; i < reg->nlocations; i++) {
-    MemoryRange loc = {reg->locations[i], 1};
+  for (int i = 0; i < v->nlocations; i++) {
+    MemoryRange loc = {v->locations[i], 1};
     if (may_overlap(store, loc, before)) {
       continue;
     }
-    reg->locations[n++] = loc.addr;
+    v->locations[n++] = loc.addr;
   }
-  reg->nlocations = n;
+  v->nlocations = n;
 }
 
 static void store_memory(Registers *regs, const Line *line, const Registers *before)
@@ -2014,24 +2014,24 @@ static bool is_cpx_zero(const Line *line)
   return parse_imm16(line, &imm) && imm.base == BASE_NONE && imm.value == 0;
 }
 
-static void add_byte_expr(Value *reg, ByteExpr imm)
+static void add_byte_expr(Value *v, ByteExpr expr)
 {
-  if (imm.word.base != BASE_NONE) {
-    if (reg->expr.part == BYTE_NONE) {
-      reg->expr = imm;
+  if (expr.word.base != BASE_NONE) {
+    if (v->expr.part == BYTE_NONE) {
+      v->expr = expr;
     }
-  } else if (!reg->value_known) {
-    reg->value_known = true;
-    reg->value = imm.word.value;
+  } else if (!v->value_known) {
+    v->value_known = true;
+    v->value = expr.word.value;
   }
 }
 
-static bool has_byte_expr(const Value *reg, ByteExpr imm)
+static bool has_byte_expr(const Value *v, ByteExpr expr)
 {
-  if (imm.word.base != BASE_NONE) {
-    return same_byte_expr(reg->expr, imm);
+  if (expr.word.base != BASE_NONE) {
+    return same_byte_expr(v->expr, expr);
   }
-  return reg->value_known && reg->value == imm.word.value;
+  return v->value_known && v->value == expr.word.value;
 }
 
 // Each immediate or location belongs to at most one Value.
@@ -2054,11 +2054,11 @@ static void unify_values(Value *dst, Value *src)
   }
 }
 
-static int find_byte_expr(const Registers *regs, ByteExpr imm)
+static int find_byte_expr(const Registers *regs, ByteExpr expr)
 {
   for (int i = 0; i < MAX_VALUES; i++) {
     const Value *v = &regs->values[i];
-    if (v->regs && has_byte_expr(v, imm)) {
+    if (v->regs && has_byte_expr(v, expr)) {
       return i;
     }
   }
@@ -2101,14 +2101,14 @@ static Value byte_value(const Registers *regs, const Line *line)
   return v;
 }
 
-static void record_byte_expr(Registers *regs, int reg, ByteExpr imm)
+static void record_byte_expr(Registers *regs, int reg, ByteExpr expr)
 {
   Value *v = mutable_value(regs, reg);
-  int i = find_byte_expr(regs, imm);
+  int i = find_byte_expr(regs, expr);
   if (i >= 0) {
     unify_values(&regs->values[i], v);
   } else {
-    add_byte_expr(v, imm);
+    add_byte_expr(v, expr);
   }
 }
 
@@ -2405,25 +2405,25 @@ static int execute(Registers *regs, const Line *line)
   return changes;
 }
 
-static bool merge_value(Value *reg, const Value *src)
+static bool merge_value(Value *dst, const Value *src)
 {
   bool changed = false;
-  if (reg->expr.part != BYTE_NONE && !same_byte_expr(reg->expr, src->expr)) {
-    reg->expr = (ByteExpr){0};
+  if (dst->expr.part != BYTE_NONE && !same_byte_expr(dst->expr, src->expr)) {
+    dst->expr = (ByteExpr){0};
     changed = true;
   }
-  if (reg->value_known && (!src->value_known || reg->value != src->value)) {
+  if (dst->value_known && (!src->value_known || dst->value != src->value)) {
     changed = true;
-    reg->value_known = false;
+    dst->value_known = false;
   }
   int n = 0;
-  for (int i = 0; i < reg->nlocations; i++) {
-    if (has_location(src, reg->locations[i])) {
-      reg->locations[n++] = reg->locations[i];
+  for (int i = 0; i < dst->nlocations; i++) {
+    if (has_location(src, dst->locations[i])) {
+      dst->locations[n++] = dst->locations[i];
     }
   }
-  changed |= n != reg->nlocations;
-  reg->nlocations = n;
+  changed |= n != dst->nlocations;
+  dst->nlocations = n;
   return changed;
 }
 
@@ -2851,14 +2851,14 @@ static int lint(Program *prog)
 // Check the register value only. The caller checks the flags.
 static bool is_reload(const Line *line, const Registers *regs)
 {
-  const Value *reg;
+  const Value *v;
   switch (line->op) {
   case OP_CLRA:
-    reg = value_of(regs, REG_A);
-    return reg->value_known && reg->value == 0;
+    v = value_of(regs, REG_A);
+    return v->value_known && v->value == 0;
   case OP_CLRB:
-    reg = value_of(regs, REG_B);
-    return reg->value_known && reg->value == 0;
+    v = value_of(regs, REG_B);
+    return v->value_known && v->value == 0;
   case OP_LDAA:
     return byte_value(regs, line).regs & REG_A;
   case OP_LDAB:
