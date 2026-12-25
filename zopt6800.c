@@ -134,7 +134,6 @@ struct Line {
   Line *next;
 
   // Input
-  const char *text;
   int lineno;
   bool unsupported;
   bool locked;
@@ -273,12 +272,11 @@ static void parse_operand(Line *line, char *p)
   }
 }
 
-static Line *new_line(const char *text, int lineno)
+static Line *new_line(int lineno)
 {
   Line *line = calloc(1, sizeof(Line));
 
   line->lineno = lineno;
-  line->text = text;
   line->label = "";
   line->mnemonic = "";
   line->operand = "";
@@ -288,13 +286,13 @@ static Line *new_line(const char *text, int lineno)
 
 static Line *parse_line(char *text, int lineno)
 {
-  Line *first = new_line(text, lineno);
+  Line *first = new_line(lineno);
   Line *line = first;
   char *p = skip_space(text);
 
   while (*p && *p != ';') {
     if (line->op == OP_LABEL) {
-      line->next = new_line(text, lineno);
+      line->next = new_line(lineno);
       line->next->prev = line;
       line = line->next;
     }
@@ -436,7 +434,7 @@ static char *read_rule_line(char **input, int *lineno)
 
 static void add_rule_line(Rule *rule, Program *part, char *p, int lineno, bool *bound)
 {
-  Line *line = new_line(p, lineno);
+  Line *line = new_line(lineno);
   size_t len = strcspn(p, " \t");
   line->mnemonic = strndup(p, len);
   Opcode op = lookup_opcode(line->mnemonic);
@@ -752,7 +750,7 @@ static bool apply_rules(Program *prog, Rule *rules)
 
     changed = true;
     for (Line *p = rule->replacement.head; p; p = p->next) {
-      Line *out = new_line(line->text, line->lineno);
+      Line *out = new_line(line->lineno);
       out->mnemonic = p->mnemonic;
       out->operand = expand_operand(p->operand, vars);
       out->op = p->op;
@@ -766,7 +764,7 @@ static bool apply_rules(Program *prog, Rule *rules)
     }
     while (line != end) {
       if (*line->comment) {
-        Line *out = new_line(line->text, line->lineno);
+        Line *out = new_line(line->lineno);
         out->comment = line->comment;
         append_line(&result, out);
       }
