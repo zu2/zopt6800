@@ -314,7 +314,7 @@ static Line *parse_line(char *text, int lineno)
     }
 
     // name equ value
-    if (op == OP_NONE) {
+    if (op == INVALID_OPCODE) {
       size_t len = strcspn(p, " \t;");
       char *equ = strndup(p, len);
       if (lookup_opcode(equ) != OP_EQU) {
@@ -437,7 +437,7 @@ static void add_rule_line(Rule *rule, Program *part, char *p, int lineno, bool *
   char *word = strndup(p, len);
   Opcode op = lookup_opcode(word);
   free(word);
-  if (op == OP_NONE || instructions[op].flow == DIRECTIVE) {
+  if (op == INVALID_OPCODE || instructions[op].flow == DIRECTIVE) {
     rule_error(rule, lineno, "expected instruction");
   }
 
@@ -2607,7 +2607,13 @@ static Opcode or_branch_conditions(Opcode lhs, Opcode rhs)
     {OP_BNE, OP_BLE, OP_BRA},
   };
 
-  if (lhs == rhs) {
+  if (lhs == INVALID_OPCODE || rhs == INVALID_OPCODE) {
+    return INVALID_OPCODE;
+  }
+  if (lhs == OP_NONE || lhs == rhs) {
+    return rhs;
+  }
+  if (rhs == OP_NONE) {
     return lhs;
   }
   if (lhs == OP_BRA || rhs == OP_BRA || lhs == invert_branch(rhs)) {
@@ -2620,7 +2626,7 @@ static Opcode or_branch_conditions(Opcode lhs, Opcode rhs)
       return rules[i].result;
     }
   }
-  return OP_NONE;
+  return INVALID_OPCODE;
 }
 
 static bool try_merge_branches(Program *prog, Line *second)
@@ -2642,13 +2648,13 @@ static bool try_merge_branches(Program *prog, Line *second)
   Opcode op;
   if (first->target == second->target) {
     op = or_branch_conditions(p, q);
-    if (op == OP_NONE) {
+    if (op == INVALID_OPCODE) {
       return false;
     }
   } else if (first->target == second->next) {
     // !p && q == !(p || !q)
-    Opcode skip = q == OP_BRA ? p : or_branch_conditions(p, invert_branch(q));
-    if (skip == OP_NONE) {
+    Opcode skip = or_branch_conditions(p, invert_branch(q));
+    if (skip == INVALID_OPCODE) {
       return false;
     }
     if (skip == OP_BRA) {
@@ -3308,7 +3314,7 @@ static Opcode shorter_load(const Line *line, const Value *src)
       return OP_TBA;
     }
     if (!src->value_known || !a->value_known) {
-      return OP_NONE;
+      return INVALID_OPCODE;
     }
     if (a->value != 127 && (uint8_t)(a->value + 1) == src->value) {
       return OP_INCA;
@@ -3322,7 +3328,7 @@ static Opcode shorter_load(const Line *line, const Value *src)
       return OP_TAB;
     }
     if (!src->value_known || !b->value_known) {
-      return OP_NONE;
+      return INVALID_OPCODE;
     }
     if (b->value != 127 && (uint8_t)(b->value + 1) == src->value) {
       return OP_INCB;
@@ -3331,7 +3337,7 @@ static Opcode shorter_load(const Line *line, const Value *src)
       return OP_DECB;
     }
   }
-  return OP_NONE;
+  return INVALID_OPCODE;
 }
 
 // ADDB #1 -> INCB if H and C are dead
@@ -3361,7 +3367,7 @@ static Opcode shorter_alu(const Line *line, int value)
       return rules[i].replacement;
     }
   }
-  return OP_NONE;
+  return INVALID_OPCODE;
 }
 
 static bool shorten_instructions(Program *prog)
@@ -3398,7 +3404,7 @@ static bool shorten_instructions(Program *prog)
       continue;
     }
 
-    if (op != OP_NONE) {
+    if (op != INVALID_OPCODE) {
       changed = true;
       line->op = op;
       line->operand = "";

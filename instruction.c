@@ -181,23 +181,32 @@ static const Opcode *find_branch(Opcode op, int *col)
 
 Opcode invert_branch(Opcode op)
 {
+  if (op == OP_NONE) {
+    return OP_BRA;
+  }
   int col;
   const Opcode *row = find_branch(op, &col);
-  return row ? row[col ^ 1] : OP_NONE;
+  return row ? row[col ^ 1] : INVALID_OPCODE;
 }
 
 Opcode to_short_branch(Opcode op)
 {
+  if (op == OP_NONE) {
+    return OP_NONE;
+  }
   int col;
   const Opcode *row = find_branch(op, &col);
-  return row ? row[col & ~2] : OP_NONE;
+  return row ? row[col & ~2] : INVALID_OPCODE;
 }
 
 Opcode to_long_branch(Opcode op)
 {
+  if (op == OP_NONE) {
+    return OP_NONE;
+  }
   int col;
   const Opcode *row = find_branch(op, &col);
-  return row ? row[col | 2] : OP_NONE;
+  return row ? row[col | 2] : INVALID_OPCODE;
 }
 
 Opcode lookup_opcode(const char *name)
@@ -230,7 +239,7 @@ Opcode lookup_opcode(const char *name)
       return aliases[i].op;
     }
   }
-  return OP_NONE;
+  return INVALID_OPCODE;
 }
 
 static int is_direct_address(const char *p)

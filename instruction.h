@@ -2,7 +2,8 @@
 #define INSTRUCTION_H
 
 typedef enum {
-  OP_NONE,
+  INVALID_OPCODE = -1,
+  OP_NONE = 0,
   OP_LABEL,
   OP_NOP,
   OP_TAP,
