@@ -1477,14 +1477,25 @@ static bool same_address(Address a, Address b)
   return a.indexed == b.indexed && same_word_expr(a.expr, b.expr);
 }
 
+static bool get_x_sp_offset(const Registers *regs, int *offset)
+{
+  if (!regs->x_sp_known) {
+    return false;
+  }
+  *offset = regs->x_sp_offset + 1;
+  return true;
+}
+
 static bool x_is_sp_plus_1(const Registers *regs)
 {
-  return regs->x_sp_known && regs->x_sp_offset == 0;
+  int offset;
+  return get_x_sp_offset(regs, &offset) && offset == 1;
 }
 
 static bool is_stack_address(Address addr, const Registers *regs)
 {
-  return addr.indexed && regs->x_sp_known && regs->x_sp_offset + addr.expr.value >= 0;
+  int offset;
+  return addr.indexed && get_x_sp_offset(regs, &offset) && offset + addr.expr.value >= 1;
 }
 
 static bool parse_memory_range(const Line *line, MemoryRange *range)
@@ -1902,8 +1913,8 @@ static void add_location(Value *reg, Address addr, const Registers *before)
   if (reg->nlocations == MAX_LOCATIONS || has_location(reg, addr)) {
     return;
   }
-  if (addr.indexed && before->x_sp_known
-      && before->x_sp_offset + addr.expr.value < 0) {
+  int offset;
+  if (addr.indexed && get_x_sp_offset(before, &offset) && offset + addr.expr.value < 1) {
     return;
   }
   reg->locations[reg->nlocations++] = addr;
@@ -1923,7 +1934,8 @@ static void invalidate_indexed(Value *reg)
 
 static void release_stack(Value *reg, const Registers *before)
 {
-  if (!before->x_sp_known) {
+  int offset;
+  if (!get_x_sp_offset(before, &offset)) {
     invalidate_indexed(reg);
     return;
   }
@@ -1932,7 +1944,7 @@ static void release_stack(Value *reg, const Registers *before)
   for (int i = 0; i < reg->nlocations; i++) {
     Address loc = reg->locations[i];
     // INS and PUL release the byte at the old SP + 1.
-    if (loc.indexed && before->x_sp_offset + loc.expr.value <= 0) {
+    if (loc.indexed && offset + loc.expr.value <= 1) {
       continue;
     }
     reg->locations[n++] = loc;
@@ -2968,8 +2980,9 @@ static void dump_register_state(const Line *line)
     if (value_of(regs, REG_A) == value_of(regs, REG_B)) {
       printf("|A=B");
     }
-    if (regs->x_sp_known) {
-      printf("|X=SP%+d", regs->x_sp_offset + 1);
+    int offset;
+    if (get_x_sp_offset(regs, &offset)) {
+      printf("|X=SP%+d", offset);
     }
     printf("\n");
   }
@@ -3132,7 +3145,7 @@ static void move_tsx_before_label(Program *prog, Line *tsx)
   label->prev = tsx;
 }
 
-static Line *find_tsx_end(Line *tsx)
+static Line *find_tsx_end(Line *tsx, int delta)
 {
   bool indexed = false;
   for (Line *p = tsx->next; p; p = p->next) {
@@ -3149,7 +3162,7 @@ static Line *find_tsx_end(Line *tsx)
       if (!parse_address(p, &addr)) {
         return NULL;
       }
-      int offset = addr.expr.value - tsx->before.x_sp_offset;
+      int offset = addr.expr.value + delta;
       if (offset < 0 || offset > 255) {
         return NULL;
       }
@@ -3166,11 +3179,13 @@ static Line *find_tsx_end(Line *tsx)
 static bool remove_tsx(Program *prog)
 {
   for (Line *tsx = prog->head; tsx; tsx = tsx->next) {
+    int offset;
     if (tsx->op != OP_TSX || is_register_barrier(tsx)
-        || !tsx->before.x_sp_known || x_is_sp_plus_1(&tsx->before)) {
+        || !get_x_sp_offset(&tsx->before, &offset) || offset == 1) {
       continue;
     }
-    Line *end = find_tsx_end(tsx);
+    int delta = 1 - offset;
+    Line *end = find_tsx_end(tsx, delta);
     if (!end) {
       continue;
     }
@@ -3185,7 +3200,7 @@ static bool remove_tsx(Program *prog)
         abort();
       }
       char buf[16];
-      snprintf(buf, sizeof(buf), "%d,x", addr.expr.value - tsx->before.x_sp_offset);
+      snprintf(buf, sizeof(buf), "%d,x", addr.expr.value + delta);
       p->operand = strdup(buf);
       if (!p->operand) {
         perror("strdup");
