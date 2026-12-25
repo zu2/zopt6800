@@ -2432,18 +2432,19 @@ static void record_equal(Registers *regs, const Line *cmp)
 
 static void execute_call(Registers *regs, const Call *call)
 {
-  if (!call || !call->keeps) {
+  int keeps = call ? call->keeps : 0;
+  if (!keeps) {
     *regs = initial_registers;
     return;
   }
 
-  if (!(call->keeps & A)) {
+  if (!(keeps & A)) {
     new_value(regs, REG_A);
   }
-  if (!(call->keeps & B)) {
+  if (!(keeps & B)) {
     new_value(regs, REG_B);
   }
-  if (!(call->keeps & X)) {
+  if (!(keeps & X)) {
     new_value(regs, REG_XH);
     new_value(regs, REG_XL);
   }
@@ -2452,8 +2453,10 @@ static void execute_call(Registers *regs, const Call *call)
     regs->values[i].nlocations = 0;
   }
   regs->x_sp_known = false;
-  regs->n_regs = regs->z_regs = 0;
-  regs->clear_flags = regs->set_flags = 0;
+  regs->n_regs = (keeps & N) ? regs->n_regs & keeps : 0;
+  regs->z_regs = (keeps & Z) ? regs->z_regs & keeps : 0;
+  regs->clear_flags &= keeps;
+  regs->set_flags &= keeps;
 }
 
 static bool analyze_lines(Line *head)
@@ -2818,6 +2821,11 @@ static void mark_dirty(Line *line, int dirty)
         dirty &= ~instructions[line->op].write;
       }
       break;
+    case CALL: {
+      const Call *call = call_for_line(line);
+      dirty &= call ? call->keeps : 0;
+      break;
+    }
     case JUMP:
       line = line->target;
       continue;

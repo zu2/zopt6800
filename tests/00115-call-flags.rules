@@ -1,0 +1,6 @@
+;@call default in A,B,X out A,B,X
+;@call save in none out none keeps B,Z
+;@call test in Z out none keeps B,Z
+;@call byte in Z out none keeps B
+;@call flag in Z out none keeps Z
+;@call carry in C out none keeps C
