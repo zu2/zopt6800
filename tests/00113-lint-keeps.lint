@@ -1,0 +1,4 @@
+line 2: warning: partial: X may not be preserved
+line 3: warning: branch: X may not be preserved
+line 7: warning: tail: X may not be preserved
+line 5: warning: flags: C may not be preserved
