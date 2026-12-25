@@ -129,35 +129,54 @@ static const Registers initial_registers = {
 };
 
 struct Line {
-  bool entry;  // Control can enter with unknown register values
-  bool reached;  // Label reached by register analysis
-  Registers before;
-  int changes;  // Registers and memory that may change during execution
-  int live;  // Registers and flags live after execution
-  int dirty;  // Flags that may differ on entry after removing candidates
-  bool remove;
+  // Line list
   Line *prev;
   Line *next;
+
+  // Input
+  const char *text;
   int lineno;
   bool unsupported;
-  Line *export_line;
-  const Call *call;
-  Saved saved;
-  bool has_other_refs;
-  int branch_count;
   bool locked;
-  Line *target;
-  Line *representative;
-  Line *jump_target;
-  Line *final_target;
-  bool visited;
+
+  // Instruction and operands
   Opcode op;
   AddrMode mode;
-  const char *text;  // Original input line
   char *label;
   const char *mnemonic;
   char *operand;
   char *comment;
+
+  // Branch targets and label references
+  Line *target;
+  Line *export_line;
+  int branch_count;
+  bool has_other_refs;
+
+  // Forward register analysis
+  bool entry;    // Control can enter with unknown register values
+  bool reached;  // Label reached by register analysis
+  Registers before;
+  int changes;   // Registers, flags and memory that may change
+
+  // Backward liveness analysis
+  int live;  // Registers and flags live after execution
+
+  // Redundant instruction removal
+  int dirty;  // Flags that may differ on entry after removing candidates
+  bool remove;
+
+  // Consecutive labels
+  Line *representative;  // L1: L2: -> L2
+
+  // JMP chains: L1: JMP L2 / L2: JMP L3
+  bool visited;
+  Line *jump_target;   // L1 -> L2
+  Line *final_target;  // L1 -> L3
+
+  // Calling convention checks
+  const Call *call;  // Convention of an exported label
+  Saved saved;       // Backward tracking for keeps
 };
 
 typedef struct {
