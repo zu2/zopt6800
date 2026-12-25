@@ -1,0 +1,16 @@
+	ldx	#255
+	inx
+	stx	ptr
+	dex
+	stx	ptr
+	ldx	#65535
+	inx
+	stx	ptr
+	dex
+	stx	ptr
+	ldx	#foo
+	inx
+	ldab	foo+3
+	dex
+	stx	ptr
+	rts

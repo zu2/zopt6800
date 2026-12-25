@@ -2119,13 +2119,18 @@ static void record_byte(Registers *regs, int reg, const Line *line)
   }
 }
 
+static void record_word_expr(Registers *regs, int high, int low, WordExpr word)
+{
+  record_byte_expr(regs, high, high_byte(word));
+  record_byte_expr(regs, low, low_byte(word));
+}
+
 static void record_x(Registers *regs, const Line *line)
 {
   if (line->mode == IMMEDIATE) {
     WordExpr word;
     if (parse_imm16(line, &word)) {
-      record_byte_expr(regs, REG_XH, high_byte(word));
-      record_byte_expr(regs, REG_XL, low_byte(word));
+      record_word_expr(regs, REG_XH, REG_XL, word);
     }
     return;
   }
@@ -2134,6 +2139,18 @@ static void record_x(Registers *regs, const Line *line)
   if (parse_location(line, &addr)) {
     record_location(regs, REG_XH, addr);
     record_location(regs, REG_XL, next_byte(addr));
+  }
+}
+
+static void adjust_x_sp_offset(Registers *regs, const Registers *before, int delta)
+{
+  if (!before->x_sp_known) {
+    return;
+  }
+  int offset = before->x_sp_offset + delta;
+  if (offset >= INT16_MIN && offset <= INT16_MAX) {
+    regs->x_sp_known = true;
+    regs->x_sp_offset = offset;
   }
 }
 
@@ -2228,22 +2245,25 @@ static int execute(Registers *regs, const Line *line)
     regs->x_sp_offset = 0;
     break;
   case OP_INX:
+  case OP_DEX: {
+    int delta = line->op == OP_INX ? 1 : -1;
+    WordExpr word;
+    if (get_word_expr(&before, REG_XH, REG_XL, &word)) {
+      word.value += delta;
+      record_word_expr(regs, REG_XH, REG_XL, word);
+    }
+    adjust_x_sp_offset(regs, &before, delta);
+    break;
+  }
   case OP_DES:
   case OP_PSHA:
   case OP_PSHB:
-    if (before.x_sp_known && before.x_sp_offset < INT16_MAX) {
-      regs->x_sp_known = true;
-      regs->x_sp_offset = before.x_sp_offset + 1;
-    }
+    adjust_x_sp_offset(regs, &before, 1);
     break;
-  case OP_DEX:
   case OP_INS:
   case OP_PULA:
   case OP_PULB:
-    if (before.x_sp_known && before.x_sp_offset > INT16_MIN) {
-      regs->x_sp_known = true;
-      regs->x_sp_offset = before.x_sp_offset - 1;
-    }
+    adjust_x_sp_offset(regs, &before, -1);
     break;
   case OP_CLRA:
     record_number(regs, REG_A, 0);
