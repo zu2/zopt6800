@@ -3071,6 +3071,72 @@ static void move_tsx_before_label(Program *prog, Line *tsx)
   label->prev = tsx;
 }
 
+static Line *find_tsx_end(Line *tsx)
+{
+  bool indexed = false;
+  for (Line *p = tsx->next; p; p = p->next) {
+    const Instruction *ins = &instructions[p->op];
+    if (p->entry || p->op == OP_LABEL || is_register_barrier(p) || ins->flow != NORMAL) {
+      return NULL;
+    }
+    // STX and CPX read X itself, even in indexed mode.
+    if (ins->read & X) {
+      return NULL;
+    }
+    if (p->mode == INDEXED) {
+      Address addr;
+      if (!parse_address(p, &addr)) {
+        return NULL;
+      }
+      int offset = addr.expr.value - tsx->before.x_sp_offset;
+      if (offset < 0 || offset > 255) {
+        return NULL;
+      }
+      indexed = true;
+    }
+    if ((ins->write & X) || !(p->live & X)) {
+      return indexed ? p : NULL;
+    }
+  }
+  return NULL;
+}
+
+// INS / TSX / LDX 0,X -> INS / LDX 1,X
+static bool remove_tsx(Program *prog)
+{
+  for (Line *tsx = prog->head; tsx; tsx = tsx->next) {
+    if (tsx->op != OP_TSX || is_register_barrier(tsx)
+        || !tsx->before.x_sp_known || x_is_sp_plus_1(&tsx->before)) {
+      continue;
+    }
+    Line *end = find_tsx_end(tsx);
+    if (!end) {
+      continue;
+    }
+
+    // The difference between the two X values stays fixed even if SP moves.
+    for (Line *p = tsx->next; p != end->next; p = p->next) {
+      if (p->mode != INDEXED) {
+        continue;
+      }
+      Address addr;
+      if (!parse_address(p, &addr)) {
+        abort();
+      }
+      char buf[16];
+      snprintf(buf, sizeof(buf), "%d,x", addr.expr.value - tsx->before.x_sp_offset);
+      p->operand = strdup(buf);
+      if (!p->operand) {
+        perror("strdup");
+        exit(1);
+      }
+    }
+    remove_instruction(prog, tsx);
+    return true;
+  }
+  return false;
+}
+
 static bool remove_stack_transfer(Program *prog)
 {
   for (Line *push = prog->head; push; push = push->next) {
@@ -3240,6 +3306,9 @@ static void optimize(Program *prog)
       continue;
     }
     if (shorten_instructions(prog)) {
+      continue;
+    }
+    if (remove_tsx(prog)) {
       continue;
     }
     break;
