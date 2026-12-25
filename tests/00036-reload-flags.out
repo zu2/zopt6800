@@ -10,10 +10,7 @@ L1:
 	.code
 	stab	buf
 	sev
-	ldab	buf
-	bvs	L2
 	psha
-L2:
 	clrb
 
 	.code

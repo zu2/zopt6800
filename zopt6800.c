@@ -2581,54 +2581,6 @@ static bool resolve_jump_chains(Program *prog)
   return changed;
 }
 
-// BCS L / BEQ L -> BLS L
-static Opcode or_branch_conditions(Opcode lhs, Opcode rhs)
-{
-  static const struct {
-    Opcode a, b, result;
-  } rules[] = {
-    // unsigned
-    // (x < y) || (x == y) -> x <= y
-    {OP_BCS, OP_BEQ, OP_BLS},
-    {OP_BCS, OP_BLS, OP_BLS},
-    {OP_BEQ, OP_BLS, OP_BLS},
-    {OP_BCC, OP_BHI, OP_BCC},
-    {OP_BNE, OP_BHI, OP_BNE},
-    {OP_BCC, OP_BLS, OP_BRA},
-    {OP_BNE, OP_BLS, OP_BRA},
-
-    // signed
-    {OP_BLT, OP_BEQ, OP_BLE},
-    {OP_BLT, OP_BLE, OP_BLE},
-    {OP_BEQ, OP_BLE, OP_BLE},
-    {OP_BGE, OP_BGT, OP_BGE},
-    {OP_BNE, OP_BGT, OP_BNE},
-    {OP_BGE, OP_BLE, OP_BRA},
-    {OP_BNE, OP_BLE, OP_BRA},
-  };
-
-  if (lhs == INVALID_OPCODE || rhs == INVALID_OPCODE) {
-    return INVALID_OPCODE;
-  }
-  if (lhs == OP_NONE || lhs == rhs) {
-    return rhs;
-  }
-  if (rhs == OP_NONE) {
-    return lhs;
-  }
-  if (lhs == OP_BRA || rhs == OP_BRA || lhs == invert_branch(rhs)) {
-    return OP_BRA;
-  }
-  for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
-    Opcode a = rules[i].a;
-    Opcode b = rules[i].b;
-    if ((lhs == a && rhs == b) || (lhs == b && rhs == a)) {
-      return rules[i].result;
-    }
-  }
-  return INVALID_OPCODE;
-}
-
 static bool try_merge_branches(Program *prog, Line *second)
 {
   Line *first = second->prev;
@@ -2823,6 +2775,30 @@ static bool simplify_branches(Program *prog)
     }
   }
   return changed;
+}
+
+// Simplify one branch, then repeat register analysis.
+static bool simplify_known_branches(Program *prog)
+{
+  for (Line *line = prog->head; line; line = line->next) {
+    Flow flow = instructions[line->op].flow;
+    if ((flow != BXX && flow != JXX) || !line->target || is_register_barrier(line)) {
+      continue;
+    }
+
+    Opcode op = simplify_branch(line->op, line->before.clear_flags, line->before.set_flags);
+    if (op == line->op) {
+      continue;
+    }
+    if (op == OP_NONE) {
+      remove_instruction(prog, line);
+    } else {
+      line->op = op;
+      line->mode = address_mode(op, line->operand);
+    }
+    return true;
+  }
+  return false;
 }
 
 static bool remove_unused_labels(Program *prog)
@@ -3441,6 +3417,9 @@ static void optimize(Program *prog)
 
     // Forward: register values and flags.
     analyze_registers(prog->head);
+    if (simplify_known_branches(prog)) {
+      continue;
+    }
 
     if (options.move_tsx) {
       Line *tsx = find_movable_tsx(prog->head);

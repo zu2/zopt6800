@@ -16,11 +16,9 @@
 	ldab	#127
 	stab	a
 	ldab	#128
-	bvs	L1
 	tba
 	staa	b
 	ldaa	#127
-L1:
 	rts
 
 	clrb

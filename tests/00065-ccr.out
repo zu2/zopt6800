@@ -8,16 +8,10 @@ L1:
 	clrb
 	stab	buf
 	clr	tmp
-	beq	L2
-	incb
-L2:
 	clra
 	staa	buf
 	comb
-	clra
-	bcs	L3
 	incb
-L3:
 	clrb
 	stab	buf
 	ldaa	val
@@ -25,7 +19,4 @@ L3:
 	clr	tmp
 L4:
 	clrb
-	beq	L5
-	inca
-L5:
 	rts

@@ -1,0 +1,91 @@
+	; C = 0: BHI -> BNE
+	tstb
+	bne	L1
+	inca
+L1:
+	rts
+
+	; C = 0: JLS -> JEQ
+	tstb
+	jeq	L2
+	inca
+L2:
+	rts
+
+	; V = 0: BGE -> BPL
+	clv
+	bpl	L3
+	inca
+L3:
+	rts
+
+	; V = 1: BLT -> BPL
+	sev
+	bpl	L4
+	inca
+L4:
+	rts
+
+	; N = 0: BLT -> BVS
+	lsrb
+	bvs	L5
+	inca
+L5:
+	rts
+
+	; N = 0, V and Z unknown: BLE unchanged
+	lsrb
+	ble	L6
+	inca
+L6:
+	rts
+
+	; C = 0: BCS never taken
+	clc
+	inca
+	rts
+
+	; C = 1: JCS -> JMP
+	sec
+	jmp	L8
+	.ds	128
+L8:
+	rts
+
+	; Z = 1: BLE -> BRA
+	clra
+	bra	L9
+	.byte	0
+L9:
+	rts
+
+	; Z = 1: BGT never taken
+	clrb
+	inca
+	rts
+
+	; Different C on incoming paths
+	tstb
+	beq	L11
+	sec
+L11:
+	bcc	L12
+	inca
+L12:
+	rts
+
+	; Preserve locked branches
+	clc
+	;@opt off
+	bcs	L13
+	inca
+L13:
+	;@opt on
+	rts
+
+	; V must be cleared even if B is unchanged
+	stab	buf
+	sev
+	ldab	buf
+	tpa
+	rts

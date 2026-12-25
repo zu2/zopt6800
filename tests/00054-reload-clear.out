@@ -20,9 +20,6 @@
 	pshb
 	ldaa	value
 	clrb
-	beq	L1
-	inca
-L1:
 	rts
 
 	clra

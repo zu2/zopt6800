@@ -209,6 +209,115 @@ Opcode to_long_branch(Opcode op)
   return row ? row[col | 2] : INVALID_OPCODE;
 }
 
+// BCS L / BEQ L -> BLS L
+Opcode or_branch_conditions(Opcode lhs, Opcode rhs)
+{
+  static const struct {
+    Opcode a, b, result;
+  } rules[] = {
+    // unsigned
+    // (x < y) || (x == y) -> x <= y
+    {OP_BCS, OP_BEQ, OP_BLS},
+    {OP_BCS, OP_BLS, OP_BLS},
+    {OP_BEQ, OP_BLS, OP_BLS},
+    {OP_BCC, OP_BHI, OP_BCC},
+    {OP_BNE, OP_BHI, OP_BNE},
+    {OP_BCC, OP_BLS, OP_BRA},
+    {OP_BNE, OP_BLS, OP_BRA},
+
+    // signed
+    {OP_BLT, OP_BEQ, OP_BLE},
+    {OP_BLT, OP_BLE, OP_BLE},
+    {OP_BEQ, OP_BLE, OP_BLE},
+    {OP_BGE, OP_BGT, OP_BGE},
+    {OP_BNE, OP_BGT, OP_BNE},
+    {OP_BGE, OP_BLE, OP_BRA},
+    {OP_BNE, OP_BLE, OP_BRA},
+  };
+
+  if (lhs == INVALID_OPCODE || rhs == INVALID_OPCODE) {
+    return INVALID_OPCODE;
+  }
+  if (lhs == OP_NONE || lhs == rhs) {
+    return rhs;
+  }
+  if (rhs == OP_NONE) {
+    return lhs;
+  }
+  if (lhs == OP_BRA || rhs == OP_BRA || lhs == invert_branch(rhs)) {
+    return OP_BRA;
+  }
+  for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
+    Opcode a = rules[i].a;
+    Opcode b = rules[i].b;
+    if ((lhs == a && rhs == b) || (lhs == b && rhs == a)) {
+      return rules[i].result;
+    }
+  }
+  return INVALID_OPCODE;
+}
+
+static Opcode xor_branch_conditions(Opcode lhs, Opcode rhs)
+{
+  if (lhs == OP_NONE) {
+    return rhs;
+  }
+  if (rhs == OP_NONE) {
+    return lhs;
+  }
+  if (lhs == OP_BRA) {
+    return invert_branch(rhs);
+  }
+  if (rhs == OP_BRA) {
+    return invert_branch(lhs);
+  }
+  return INVALID_OPCODE;
+}
+
+// Simplify the odd-numbered branch condition first.
+static Opcode simplify_condition(Opcode op, int clear, int set)
+{
+  Opcode result;
+  switch (op) {
+  case OP_BLS:
+    result = or_branch_conditions(simplify_condition(OP_BCS, clear, set),
+                                  simplify_condition(OP_BEQ, clear, set));
+    break;
+  case OP_BLT:
+    result = xor_branch_conditions(simplify_condition(OP_BMI, clear, set),
+                                   simplify_condition(OP_BVS, clear, set));
+    break;
+  case OP_BLE:
+    result = or_branch_conditions(simplify_condition(OP_BEQ, clear, set),
+                                  simplify_condition(OP_BLT, clear, set));
+    break;
+  default:
+    if (instructions[op].read & clear) {
+      return OP_NONE;
+    }
+    if (instructions[op].read & set) {
+      return OP_BRA;
+    }
+    return op;
+  }
+  return result == INVALID_OPCODE ? op : result;
+}
+
+Opcode simplify_branch(Opcode op, int clear, int set)
+{
+  int col;
+  const Opcode *row = find_branch(op, &col);
+  if (!row || row[1] == OP_NONE) {
+    return op;
+  }
+
+  Opcode result = simplify_condition(row[1], clear, set);
+  if (!(col & 1)) {
+    result = invert_branch(result);
+  }
+  return col & 2 ? to_long_branch(result) : result;
+}
+
 Opcode lookup_opcode(const char *name)
 {
   static const struct {

@@ -191,6 +191,8 @@ extern const Instruction instructions[OP_COUNT];
 Opcode invert_branch(Opcode op);
 Opcode to_short_branch(Opcode op);
 Opcode to_long_branch(Opcode op);
+Opcode or_branch_conditions(Opcode lhs, Opcode rhs);
+Opcode simplify_branch(Opcode op, int clear, int set);
 Opcode lookup_opcode(const char *name);
 AddrMode address_mode(Opcode op, const char *operand);
 

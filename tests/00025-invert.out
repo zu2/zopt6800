@@ -1,7 +1,7 @@
 	ldx	ptr
 	jeq	End
 	; test
-	jge	End	; jump
+	jpl	End	; jump
 	jne	End
 	nop
 	jeq	L4

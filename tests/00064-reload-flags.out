@@ -8,10 +8,7 @@ L1:
 
 	ldab	buf
 	cmpb	#3
-	ldab	buf
-	bvs	L2
 	incb
-L2:
 	clra
 	rts
 
