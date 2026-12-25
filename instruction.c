@@ -7,6 +7,8 @@
 // WAI counts cycles up to the wait. Jxx counts the 5-byte form, not taken.
 const Instruction instructions[OP_COUNT] = {
   //            name    size           cycles         read         write
+  [OP_NONE] = {.name = ""},
+  [OP_LABEL] = {.name = ""},
   [OP_NOP]  = {"nop",  {1,0,0,0,0,0}, {2,0,0,0,0,0}, 0,           0},
   [OP_TAP]  = {"tap",  {1,0,0,0,0,0}, {2,0,0,0,0,0}, A,           CCR},
   [OP_TPA]  = {"tpa",  {1,0,0,0,0,0}, {2,0,0,0,0,0}, CCR,         A},

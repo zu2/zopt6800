@@ -1,3 +1,3 @@
-1||LDAA|#>_foo||ldaa|imm|2|2||ANZV|normal
+1||ldaa|#>_foo||ldaa|imm|2|2||ANZV|normal
 2||ldab|#';'|; byte|ldab|imm|2|2||BNZV|normal
 3||jsr|_foo||jsr|ext|3|9|S|S|call

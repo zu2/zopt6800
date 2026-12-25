@@ -1,3 +1,3 @@
 1||.ascii|/a;b/|; text|.ascii
-2||defm|;a;|; end|.ascii
+2||.ascii|;a;|; end|.ascii
 3||.export|_foo||.export

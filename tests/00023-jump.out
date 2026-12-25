@@ -3,7 +3,7 @@
 	.export	Back
 	.export	Entry
 	.export	ToLock
-	JMP	End	; forward
+	jmp	End	; forward
 Rel:
 	bra	A
 Cond:

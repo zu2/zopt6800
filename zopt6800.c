@@ -142,7 +142,6 @@ struct Line {
   Opcode op;
   AddrMode mode;
   char *label;
-  const char *mnemonic;
   char *operand;
   char *comment;
 
@@ -278,7 +277,6 @@ static Line *new_line(int lineno)
 
   line->lineno = lineno;
   line->label = "";
-  line->mnemonic = "";
   line->operand = "";
   line->comment = "";
   return line;
@@ -329,7 +327,7 @@ static Line *parse_line(char *text, int lineno)
       p = skip_space(p + len);
     }
 
-    line->mnemonic = word;
+    free(word);
     line->op = op;
     parse_operand(line, p);
     if (line->unsupported || instructions[op].flow == DIRECTIVE) {
@@ -436,8 +434,9 @@ static void add_rule_line(Rule *rule, Program *part, char *p, int lineno, bool *
 {
   Line *line = new_line(lineno);
   size_t len = strcspn(p, " \t");
-  line->mnemonic = strndup(p, len);
-  Opcode op = lookup_opcode(line->mnemonic);
+  char *word = strndup(p, len);
+  Opcode op = lookup_opcode(word);
+  free(word);
   if (op == OP_NONE || instructions[op].flow == DIRECTIVE) {
     rule_error(rule, lineno, "expected instruction");
   }
@@ -751,13 +750,12 @@ static bool apply_rules(Program *prog, Rule *rules)
     changed = true;
     for (Line *p = rule->replacement.head; p; p = p->next) {
       Line *out = new_line(line->lineno);
-      out->mnemonic = p->mnemonic;
       out->operand = expand_operand(p->operand, vars);
       out->op = p->op;
       out->mode = address_mode(out->op, out->operand);
       if (out->mode == INVALID_MODE || !strcasecmp(out->operand, ",x")) {
         fprintf(stderr, "line %d: invalid addressing mode: %s %s\n",
-                out->lineno, out->mnemonic, out->operand);
+                out->lineno, instructions[out->op].name, out->operand);
         rule_error(rule, p->lineno, "invalid replacement");
       }
       append_line(&result, out);
@@ -1038,10 +1036,10 @@ static void dump(Line *line)
   static const char *flows[] = {"normal", "bxx", "jxx", "jump", "call", "return", "interrupt"};
 
   for (; line; line = line->next) {
-    printf("%d|%s|%s|%s|%s", line->lineno, line->label,
-           line->mnemonic, line->operand, line->comment);
-
     const Instruction *ins = &instructions[line->op];
+    printf("%d|%s|%s|%s|%s", line->lineno, line->label,
+           ins->name, line->operand, line->comment);
+
     if (ins->flow == DIRECTIVE) {
       printf("|%s", ins->name);
     } else if (line->op != OP_NONE && line->op != OP_LABEL && !line->unsupported) {
@@ -1102,7 +1100,6 @@ static void remove_instruction(Program *prog, Line *line)
 
   set_target(line, NULL);
   if (*line->comment) {
-    line->mnemonic = "";
     line->operand = "";
     line->op = OP_NONE;
     line->mode = INHERENT;
@@ -2674,7 +2671,6 @@ static bool try_merge_branches(Program *prog, Line *second)
       return false;
     }
     second->op = OP_BRA;
-    second->mnemonic = instructions[OP_BRA].name;
     return true;
   }
 
@@ -2682,7 +2678,6 @@ static bool try_merge_branches(Program *prog, Line *second)
     op = to_long_branch(op);
   }
   second->op = op;
-  second->mnemonic = instructions[op].name;
   second->mode = address_mode(op, second->operand);
   remove_instruction(prog, first);
   return true;
@@ -2790,7 +2785,6 @@ static bool merge_compares(Program *prog)
     }
 
     cmp->op = op->op;
-    cmp->mnemonic = op->mnemonic;
     remove_instruction(prog, op);
     changed = true;
   }
@@ -2859,7 +2853,6 @@ static void shorten_jumps(Program *prog)
       }
       if (is_branch_in_range(line)) {
         line->op = OP_BRA;
-        line->mnemonic = instructions[OP_BRA].name;
         line->mode = RELATIVE;
         changed = true;
       }
@@ -3189,11 +3182,9 @@ static bool remove_stack_transfer(Program *prog)
         dst = load;
       }
       dst->op = from_b ? OP_LDAA : OP_LDAB;
-      dst->mnemonic = instructions[dst->op].name;
       remove_instruction(prog, push);
     } else {
       push->op = from_b ? OP_TBA : OP_TAB;
-      push->mnemonic = instructions[push->op].name;
     }
     remove_instruction(prog, pull);
     return true;
@@ -3263,7 +3254,6 @@ static bool move_transfer(Program *prog)
     } else {
       store->op = OP_STAB;
     }
-    store->mnemonic = instructions[store->op].name;
     unlink_line(prog, store);
     store->prev = src;
     store->next = src->next;
@@ -3298,7 +3288,6 @@ static void and0_to_lda0(Program *prog)
     } else {
       line->op = OP_LDAB;
     }
-    line->mnemonic = instructions[line->op].name;
   }
 }
 
@@ -3412,7 +3401,6 @@ static bool shorten_instructions(Program *prog)
     if (op != OP_NONE) {
       changed = true;
       line->op = op;
-      line->mnemonic = instructions[op].name;
       line->operand = "";
       line->mode = INHERENT;
     }
@@ -3488,7 +3476,7 @@ static void dump_register_state(const Line *line)
 {
   for (; line; line = line->next) {
     const Registers *regs = &line->before;
-    printf("%d|%s|%s", line->lineno, line->mnemonic, line->operand);
+    printf("%d|%s|%s", line->lineno, instructions[line->op].name, line->operand);
     const Value *list[] = {
       value_of(regs, REG_A), value_of(regs, REG_B),
       value_of(regs, REG_XH), value_of(regs, REG_XL),
@@ -3533,10 +3521,10 @@ static void output(Line *line)
       printf("%s:", line->label);
       break;
     case OP_EQU:
-      printf("%s\t%s", line->label, line->mnemonic);
+      printf("%s\t%s", line->label, instructions[line->op].name);
       break;
     default:
-      printf("\t%s", line->mnemonic);
+      printf("\t%s", instructions[line->op].name);
       break;
     }
     if (*line->operand) {

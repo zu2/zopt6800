@@ -4,6 +4,6 @@
 4||ldab|#' '|; space|ldab|imm|2|2||BNZV|normal
 5||ldaa|#foo + 1|
 6||.ascii|/hello world/|; text|.ascii
-7||defm|;a b;|; end|.ascii
+7||.ascii|;a b;|; end|.ascii
 8||ldab|12, x|
 9||ldaa|0,x||ldaa|idx|2|5|X|ANZV|normal

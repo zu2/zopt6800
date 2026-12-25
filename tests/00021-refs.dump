@@ -9,7 +9,7 @@
 9||staa|Patch+1||staa|ext|3|5|A|NZV|normal
 10||jmp|Offset,x||jmp|idx|2|4|X||jump
 11||.word|A1,A2+2||.word
-12|Alias|equ|Base-1||.equ
+12|Alias|.equ|Base-1||.equ
 13||jmp|Expr+1||jmp|ext|3|3|||jump
 14||.word|Other + 2||.word
 15||.ascii|/Unused/||.ascii

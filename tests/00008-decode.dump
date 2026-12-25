@@ -1,4 +1,4 @@
-1||lda|$ff||ldaa|dir|2|3||ANZV|normal
+1||ldaa|$ff||ldaa|dir|2|3||ANZV|normal
 2||ldaa|256||ldaa|ext|3|4||ANZV|normal
 3||ldaa|@bp+1||ldaa|dir|2|3||ANZV|normal
 4||jsr|@12||jsr|ext|3|9|S|S|call
@@ -8,8 +8,8 @@
 8||adcb|#0||adcb|imm|2|2|BC|BHNZVC|normal
 9||bsr|L1||bsr|rel|2|8|S|S|call
 10||jmp|L1||jmp|ext|3|3|||jump|target=14:L1
-11||bhs|L1||bcc|rel|2|4|C||bxx|bcs|target=14:L1
-12||jlo|L1||jcs|rel|5|4/7|C||jxx|jcc|target=14:L1
+11||bcc|L1||bcc|rel|2|4|C||bxx|bcs|target=14:L1
+12||jcs|L1||jcs|rel|5|4/7|C||jxx|jcc|target=14:L1
 13||jgt|L1||jgt|rel|5|4/7|NZV||jxx|jle|target=14:L1
 14|L1||||branches=4|referenced
 14||rts|||rts|inh|1|5|S|S|return
