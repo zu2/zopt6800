@@ -1,0 +1,17 @@
+	ldx	@bp
+	lds	@bp
+	ins
+	ldx	2,x
+	rts
+
+	ldx	@bp
+	stab	@bp+1
+	lds	@bp
+	tsx
+	ldx	0,x
+	rts
+
+	stx	2,x
+	lds	2,x
+	ldx	1,x
+	rts

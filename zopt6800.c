@@ -2225,6 +2225,26 @@ static void invalidate_sp(Registers *regs)
   }
 }
 
+static bool x_matches_location(const Registers *regs, const Line *line)
+{
+  Address addr;
+  return parse_location(line, &addr)
+      && has_location(value_of(regs, REG_XH), addr)
+      && has_location(value_of(regs, REG_XL), next_byte(addr));
+}
+
+// TXS: X = SP+1, LDX addr / LDS addr: X = SP.
+static void record_x_sp_offset(Registers *regs, int offset)
+{
+  Value *h = mutable_value(regs, REG_XH);
+  Value *l = mutable_value(regs, REG_XL);
+  if (h != l) {
+    WordExpr x = {.base = BASE_SP, .value = offset};
+    h->expr = high_byte(x);
+    l->expr = low_byte(x);
+  }
+}
+
 static int execute(Registers *regs, const Line *line)
 {
   if ((line->op == OP_TSX || line->op == OP_TXS) && x_is_sp_plus_1(regs)) {
@@ -2307,20 +2327,15 @@ static int execute(Registers *regs, const Line *line)
   case OP_TSX:
     record_word_expr(regs, REG_XH, REG_XL, (WordExpr){.base = BASE_SP, .value = 1});
     break;
-  case OP_TXS: {
+  case OP_TXS:
     invalidate_sp(regs);
-    // X keeps its value and locations, but now equals SP + 1.
-    Value *h = mutable_value(regs, REG_XH);
-    Value *l = mutable_value(regs, REG_XL);
-    if (h != l) {
-      WordExpr x = {.base = BASE_SP, .value = 1};
-      h->expr = high_byte(x);
-      l->expr = low_byte(x);
-    }
+    record_x_sp_offset(regs, 1);
     break;
-  }
   case OP_LDS:
     invalidate_sp(regs);
+    if (x_matches_location(&before, line)) {
+      record_x_sp_offset(regs, 0);
+    }
     break;
   case OP_ADCA:
   case OP_SBCA:
@@ -2837,7 +2852,6 @@ static int lint(Program *prog)
 static bool is_reload(const Line *line, const Registers *regs)
 {
   const Value *reg;
-  Address addr;
   switch (line->op) {
   case OP_CLRA:
     reg = value_of(regs, REG_A);
@@ -2856,9 +2870,7 @@ static bool is_reload(const Line *line, const Registers *regs)
           && has_byte_expr(value_of(regs, REG_XH), high_byte(word))
           && has_byte_expr(value_of(regs, REG_XL), low_byte(word));
     }
-    return parse_location(line, &addr)
-        && has_location(value_of(regs, REG_XH), addr)
-        && has_location(value_of(regs, REG_XL), next_byte(addr));
+    return x_matches_location(regs, line);
   default:
     return false;
   }
