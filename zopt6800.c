@@ -1426,10 +1426,8 @@ static void copy_register(Registers *regs, int dst, int src)
   v->regs |= dst;
 }
 
-static bool get_word_expr(const Registers *regs, int high, int low, WordExpr *expr)
+static bool get_word_expr(const Value *h, const Value *l, WordExpr *expr)
 {
-  const Value *h = value_of(regs, high);
-  const Value *l = value_of(regs, low);
   if (h->expr.part == BYTE_HIGH && l->expr.part == BYTE_LOW
       && same_word_expr(h->expr.word, l->expr.word)) {
     *expr = h->expr.word;
@@ -1446,7 +1444,8 @@ static Address resolve_address(Address addr, const Registers *regs)
 {
   // LDX #_a-1, LDAB 1,X -> _a
   WordExpr x;
-  if (addr.indexed && get_word_expr(regs, REG_XH, REG_XL, &x)) {
+  if (addr.indexed
+      && get_word_expr(value_of(regs, REG_XH), value_of(regs, REG_XL), &x)) {
     x.value += addr.expr.value;
     addr.expr = x;
     addr.indexed = false;
@@ -2125,6 +2124,44 @@ static void record_word_expr(Registers *regs, int high, int low, WordExpr word)
   record_byte_expr(regs, low, low_byte(word));
 }
 
+static void record_word_arithmetic(Registers *regs, const Line *line)
+{
+  const Line *prev = line->prev;
+  bool add = line->op == OP_ADCA;
+  if (!prev || line->entry || is_register_barrier(prev)
+      || prev->op != (add ? OP_ADDB : OP_SUBB)) {
+    return;
+  }
+
+  // A:B before ADDB/ADCA or SUBB/SBCA.
+  const Registers *before = &prev->before;
+  WordExpr lhs, rhs;
+  if (!get_word_expr(value_of(before, REG_A), value_of(before, REG_B), &lhs)) {
+    return;
+  }
+  Value low = byte_value(before, prev);
+  Value high = byte_value(&line->before, line);
+  if (!get_word_expr(&high, &low, &rhs)) {
+    return;
+  }
+
+  WordExpr result;
+  if (add) {
+    if (lhs.symbol && rhs.symbol) {
+      return;
+    }
+    result = lhs.symbol ? lhs : rhs;
+    result.value = lhs.value + rhs.value;
+  } else {
+    if (rhs.symbol && !same_symbol(lhs, rhs)) {
+      return;
+    }
+    result = rhs.symbol ? (WordExpr){0} : lhs;
+    result.value = lhs.value - rhs.value;
+  }
+  record_word_expr(regs, REG_A, REG_B, result);
+}
+
 static void record_x(Registers *regs, const Line *line)
 {
   if (line->mode == IMMEDIATE) {
@@ -2244,11 +2281,15 @@ static int execute(Registers *regs, const Line *line)
     regs->x_sp_known = true;
     regs->x_sp_offset = 0;
     break;
+  case OP_ADCA:
+  case OP_SBCA:
+    record_word_arithmetic(regs, line);
+    break;
   case OP_INX:
   case OP_DEX: {
     int delta = line->op == OP_INX ? 1 : -1;
     WordExpr word;
-    if (get_word_expr(&before, REG_XH, REG_XL, &word)) {
+    if (get_word_expr(value_of(&before, REG_XH), value_of(&before, REG_XL), &word)) {
       word.value += delta;
       record_word_expr(regs, REG_XH, REG_XL, word);
     }

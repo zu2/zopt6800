@@ -1,0 +1,19 @@
+	ldaa	#0
+	ldab	#255
+	addb	#1
+	adca	#0
+	ldaa	#1
+	ldab	#0
+	subb	#1
+	sbca	#0
+	ldaa	#0
+	ldab	#255
+	addb	#<foo
+	adca	#>foo
+	ldaa	#>foo+255
+	ldab	#<foo+255
+	subb	#<foo+256
+	sbca	#>foo+256
+	ldaa	#255
+	ldab	#255
+	rts

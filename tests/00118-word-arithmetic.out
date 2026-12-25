@@ -1,0 +1,12 @@
+	clra
+	ldab	#255
+	addb	#1
+	adca	#0
+	subb	#1
+	sbca	#0
+	addb	#<foo
+	adca	#>foo
+	subb	#<foo+256
+	sbca	#>foo+256
+	tab
+	rts
