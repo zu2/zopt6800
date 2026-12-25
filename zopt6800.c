@@ -461,7 +461,17 @@ static const char *noalias_prefix;
 static Call *calls;
 static Call *default_call;
 
-static char *skip_symbol(char *p);
+static char *skip_symbol(char *p)
+{
+  unsigned char c = *p;
+  if (!isalpha(c) && c != '_' && c < 128) {
+    return p;
+  }
+  do {
+    c = *++p;
+  } while (isalnum(c) || c == '_' || c == '\'' || c >= 128);
+  return p;
+}
 
 static Call *find_call(const char *name)
 {
@@ -787,18 +797,6 @@ static void mark_locked_lines(Line *line)
   }
 }
 
-static char *skip_symbol(char *p)
-{
-  unsigned char c = *p;
-  if (!isalpha(c) && c != '_' && c < 128) {
-    return p;
-  }
-  do {
-    c = *++p;
-  } while (isalnum(c) || c == '_' || c == '\'' || c >= 128);
-  return p;
-}
-
 static int compare_labels(const void *a, const void *b)
 {
   Line *const *left = a;
@@ -1063,6 +1061,8 @@ static void dump(Line *line)
   }
 }
 
+// Line operations
+
 static void unlink_line(Program *prog, Line *line)
 {
   if (line->prev) {
@@ -1093,228 +1093,6 @@ static void remove_instruction(Program *prog, Line *line)
   }
 
   unlink_line(prog, line);
-}
-
-static bool remove_branches_to_next(Program *prog)
-{
-  bool changed = false;
-  Line *last = NULL;
-
-  for (Line *line = prog->head; line; line = line->next) {
-    line->representative = NULL;
-  }
-
-  Line *prev;
-  for (Line *line = prog->tail; line; line = prev) {
-    prev = line->prev;
-    if (line->locked || line->unsupported) {
-      last = NULL;
-      continue;
-    }
-    if (line->op == OP_NONE) {
-      continue;
-    }
-    if (line->op == OP_LABEL) {
-      if (!last) {
-        last = line;
-      }
-      line->representative = last;
-      continue;
-    }
-
-    // Do not turn a trailing ;@ comment into a directive.
-    if (last && line->target && line->target->representative == last
-        && strncmp(line->comment, ";@", 2)) {
-      remove_instruction(prog, line);
-      changed = true;
-      continue;
-    }
-    last = NULL;
-  }
-  return changed;
-}
-
-static Line *follow_jumps(Line *label)
-{
-  Line *p = label;
-  while (p->jump_target && !p->visited) {
-    p->visited = true;
-    p = p->jump_target;
-  }
-
-  // A visited label without a final target leads to a cycle.
-  Line *dest = p->visited ? p->final_target : p;
-  if (!dest) {
-    return NULL;
-  }
-  while (label->jump_target && !label->final_target) {
-    label->final_target = dest;
-    label = label->jump_target;
-  }
-  return dest;
-}
-
-static void redirect_jump(Line *line, Line *target)
-{
-  line->operand = target->label;
-  set_target(line, target);
-}
-
-static bool resolve_jump_chains(Program *prog)
-{
-  Line *target = NULL;
-  for (Line *line = prog->tail; line; line = line->prev) {
-    if (line->locked || line->unsupported) {
-      target = NULL;
-    } else if (line->op == OP_LABEL) {
-      line->jump_target = target;
-      line->visited = false;
-      line->final_target = NULL;
-    } else if (line->op != OP_NONE) {
-      target = line->op == OP_JMP ? line->target : NULL;
-    }
-  }
-
-  bool changed = false;
-  for (Line *line = prog->head; line; line = line->next) {
-    if (line->locked || line->op != OP_JMP || !line->target) {
-      continue;
-    }
-    Line *dest = follow_jumps(line->target);
-    if (dest && dest != line->target) {
-      redirect_jump(line, dest);
-      changed = true;
-    }
-  }
-  return changed;
-}
-
-static bool is_branch_in_range(const Line *line);
-
-static Opcode or_branch_conditions(Opcode lhs, Opcode rhs)
-{
-  static const struct {
-    Opcode a, b, result;
-  } rules[] = {
-    // unsigned
-    // (x < y) || (x == y) -> x <= y
-    {OP_BCS, OP_BEQ, OP_BLS},
-    {OP_BCS, OP_BLS, OP_BLS},
-    {OP_BEQ, OP_BLS, OP_BLS},
-    {OP_BCC, OP_BHI, OP_BCC},
-    {OP_BNE, OP_BHI, OP_BNE},
-    {OP_BCC, OP_BLS, OP_BRA},
-    {OP_BNE, OP_BLS, OP_BRA},
-
-    // signed
-    {OP_BLT, OP_BEQ, OP_BLE},
-    {OP_BLT, OP_BLE, OP_BLE},
-    {OP_BEQ, OP_BLE, OP_BLE},
-    {OP_BGE, OP_BGT, OP_BGE},
-    {OP_BNE, OP_BGT, OP_BNE},
-    {OP_BGE, OP_BLE, OP_BRA},
-    {OP_BNE, OP_BLE, OP_BRA},
-  };
-
-  if (lhs == rhs) {
-    return lhs;
-  }
-  if (lhs == OP_BRA || rhs == OP_BRA || lhs == invert_branch(rhs)) {
-    return OP_BRA;
-  }
-  for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
-    Opcode a = rules[i].a;
-    Opcode b = rules[i].b;
-    if ((lhs == a && rhs == b) || (lhs == b && rhs == a)) {
-      return rules[i].result;
-    }
-  }
-  return OP_NONE;
-}
-
-static bool try_merge_branches(Program *prog, Line *second)
-{
-  Line *first = second->prev;
-  if (!second->target || !first || !first->target
-      || first->locked || first->unsupported
-      || !strncmp(first->comment, ";@", 2) || !strncmp(second->comment, ";@", 2)) {
-    return false;
-  }
-  Flow flow = instructions[first->op].flow;
-  if (flow != BXX && flow != JXX) {
-    return false;
-  }
-
-  bool long_form = instructions[second->op].flow == JXX || second->op == OP_JMP;
-  Opcode p = to_short_branch(first->op);
-  Opcode q = to_short_branch(second->op);
-  Opcode op;
-  if (first->target == second->target) {
-    op = or_branch_conditions(p, q);
-    if (op == OP_NONE) {
-      return false;
-    }
-  } else if (first->target == second->next) {
-    // !p && q == !(p || !q)
-    Opcode skip = q == OP_BRA ? p : or_branch_conditions(p, invert_branch(q));
-    if (skip == OP_NONE) {
-      return false;
-    }
-    if (skip == OP_BRA) {
-      remove_instruction(prog, first);
-      remove_instruction(prog, second);
-      return true;
-    }
-    op = invert_branch(skip);
-  } else {
-    if (q == OP_BRA) {
-      return false;
-    }
-    op = or_branch_conditions(p, q);
-    if (op == p) {
-      remove_instruction(prog, second);
-      return true;
-    }
-    // JMP may be one byte longer than Jxx.
-    if (op != OP_BRA || (long_form && !is_branch_in_range(second))) {
-      return false;
-    }
-    second->op = OP_BRA;
-    second->mnemonic = instructions[OP_BRA].name;
-    return true;
-  }
-
-  if (long_form) {
-    op = to_long_branch(op);
-  }
-  second->op = op;
-  second->mnemonic = instructions[op].name;
-  second->mode = address_mode(op, second->operand);
-  remove_instruction(prog, first);
-  return true;
-}
-
-static bool try_remove_unreachable(Program *prog, Line *line)
-{
-  Flow flow = instructions[line->op].flow;
-  if (flow != JUMP && flow != RETURN) {
-    return false;
-  }
-
-  Line *p = line->next;
-  if (!p || p->locked || p->unsupported) {
-    return false;
-  }
-  if (p->op == OP_NONE || p->op == OP_LABEL
-      || instructions[p->op].flow == DIRECTIVE) {
-    return false;
-  }
-  if (!strncmp(p->comment, ";@", 2)) {
-    return false;
-  }
-
-  remove_instruction(prog, p);
-  return true;
 }
 
 static const Call *call_for_line(const Line *line)
@@ -2431,258 +2209,7 @@ static void analyze_registers(Line *head)
   }
 }
 
-static void and0_to_lda0(Program *prog)
-{
-  for (Line *line = prog->head; line; line = line->next) {
-    if (line->locked || line->unsupported || line->mode != IMMEDIATE) {
-      continue;
-    }
-    if (line->op != OP_ANDA && line->op != OP_ANDB) {
-      continue;
-    }
-    ByteExpr imm;
-    if (!parse_imm8(line, &imm) || imm.word.base != BASE_NONE || imm.word.value
-        || !strncmp(line->comment, ";@", 2)) {
-      continue;
-    }
-
-    if (line->op == OP_ANDA) {
-      line->op = OP_LDAA;
-    } else {
-      line->op = OP_LDAB;
-    }
-    line->mnemonic = instructions[line->op].name;
-  }
-}
-
-static Opcode shorter_load(const Line *line, const Value *src)
-{
-  if (src->value_known && src->value == 0 && !(line->live & C)) {
-    return line->op == OP_LDAA ? OP_CLRA : OP_CLRB;
-  }
-
-  const Registers *regs = &line->before;
-  const Value *a = value_of(regs, REG_A);
-  const Value *b = value_of(regs, REG_B);
-  // INC from 127 and DEC from 128 set V. A load clears V.
-  if (line->op == OP_LDAA) {
-    if (src->regs & REG_B) {
-      return OP_TBA;
-    }
-    if (!src->value_known || !a->value_known) {
-      return OP_NONE;
-    }
-    if (a->value != 127 && (uint8_t)(a->value + 1) == src->value) {
-      return OP_INCA;
-    }
-    if (a->value != 128 && (uint8_t)(a->value - 1) == src->value) {
-      return OP_DECA;
-    }
-  }
-  if (line->op == OP_LDAB) {
-    if (src->regs & REG_A) {
-      return OP_TAB;
-    }
-    if (!src->value_known || !b->value_known) {
-      return OP_NONE;
-    }
-    if (b->value != 127 && (uint8_t)(b->value + 1) == src->value) {
-      return OP_INCB;
-    }
-    if (b->value != 128 && (uint8_t)(b->value - 1) == src->value) {
-      return OP_DECB;
-    }
-  }
-  return OP_NONE;
-}
-
-static Opcode shorter_alu(const Line *line, int value)
-{
-  static const struct {
-    Opcode op;
-    int value;
-    Opcode replacement;
-    int flags;
-  } rules[] = {
-    {OP_ADDA,   1, OP_INCA, H | C},
-    {OP_ADDB,   1, OP_INCB, H | C},
-    {OP_SUBA,   1, OP_DECA, C},
-    {OP_SUBB,   1, OP_DECB, C},
-    {OP_ADDA, 255, OP_DECA, H | C},
-    {OP_ADDB, 255, OP_DECB, H | C},
-    {OP_SUBA, 255, OP_INCA, C},
-    {OP_SUBB, 255, OP_INCB, C},
-    {OP_EORA, 255, OP_COMA, C},
-    {OP_EORB, 255, OP_COMB, C},
-  };
-
-  for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
-    if (rules[i].op == line->op && rules[i].value == value
-        && !(line->live & rules[i].flags)) {
-      return rules[i].replacement;
-    }
-  }
-  return OP_NONE;
-}
-
-static bool remove_unused_labels(Program *prog)
-{
-  bool changed = false;
-  Line *next;
-  for (Line *line = prog->head; line; line = next) {
-    next = line->next;
-    if (!is_resolvable_label(line) || line->branch_count || line->export_line
-        || line->has_other_refs || line->locked || !strncmp(line->comment, ";@", 2)) {
-      continue;
-    }
-    if (*line->comment) {
-      line->op = OP_NONE;
-      line->label = "";
-    } else {
-      unlink_line(prog, line);
-    }
-    changed = true;
-  }
-  return changed;
-}
-
-static bool is_compare_branch(const Line *branch)
-{
-  Flow flow = instructions[branch->op].flow;
-  if (flow != BXX && flow != JXX) {
-    return false;
-  }
-
-  const Line *cmp = branch->prev;
-  const Line *op = branch->next;
-  if (!cmp || !op || is_register_barrier(cmp) || is_register_barrier(branch)
-      || is_register_barrier(op)) {
-    return false;
-  }
-  return cmp->op == OP_CMPA || cmp->op == OP_CMPB || cmp->op == OP_CPX
-      || cmp->op == OP_BITA || cmp->op == OP_BITB;
-}
-
-static bool same_operand(const Line *a, const Line *b)
-{
-  if (a->mode == IMMEDIATE) {
-    if (a->op == OP_CPX) {
-      WordExpr x, y;
-      return parse_imm16(a, &x) && parse_imm16(b, &y) && same_word_expr(x, y);
-    }
-    ByteExpr x, y;
-    return parse_imm8(a, &x) && parse_imm8(b, &y) && same_byte_expr(x, y);
-  }
-  Address x, y;
-  return parse_address(a, &x) && parse_address(b, &y) && same_address(x, y);
-}
-
-static bool try_remove_duplicate_compare(Program *prog, Line *branch)
-{
-  if (!is_compare_branch(branch)) {
-    return false;
-  }
-  Line *cmp = branch->prev;
-  Line *op = branch->next;
-  if (cmp->op != op->op || !same_operand(cmp, op)) {
-    return false;
-  }
-  remove_instruction(prog, op);
-  return true;
-}
-
-static bool merge_compares(Program *prog)
-{
-  bool changed = false;
-  for (Line *branch = prog->head; branch; branch = branch->next) {
-    if (!branch->target || !is_compare_branch(branch)) {
-      continue;
-    }
-    Line *cmp = branch->prev;
-    Line *op = branch->next;
-    if (cmp->mode != IMMEDIATE || op->mode != IMMEDIATE) {
-      continue;
-    }
-    if (!((cmp->op == OP_CMPA && op->op == OP_SUBA)
-          || (cmp->op == OP_CMPB && op->op == OP_SUBB)
-          || (cmp->op == OP_BITA && op->op == OP_ANDA)
-          || (cmp->op == OP_BITB && op->op == OP_ANDB))) {
-      continue;
-    }
-
-    if (!same_operand(cmp, op)) {
-      continue;
-    }
-
-    // Only the taken path loses the old accumulator value.
-    if (branch->target->live & instructions[cmp->op].read) {
-      continue;
-    }
-
-    cmp->op = op->op;
-    cmp->mnemonic = op->mnemonic;
-    remove_instruction(prog, op);
-    changed = true;
-  }
-  return changed;
-}
-
-static bool simplify_branches(Program *prog)
-{
-  bool changed = remove_branches_to_next(prog);
-  if (resolve_jump_chains(prog)) {
-    remove_branches_to_next(prog);
-    changed = true;
-  }
-
-  Line *next;
-  for (Line *line = prog->head; line; line = next) {
-    if (line->locked || line->unsupported) {
-      next = line->next;
-      continue;
-    }
-    if (try_remove_duplicate_compare(prog, line)) {
-      changed = true;
-    }
-    while (try_remove_unreachable(prog, line)) {
-      changed = true;
-    }
-    next = line->next;
-    if (try_merge_branches(prog, line)) {
-      changed = true;
-    }
-  }
-  return changed;
-}
-
-static bool remove_dead_writes(Program *prog)
-{
-  bool changed = false;
-  Line *prev;
-  for (Line *line = prog->tail; line; line = prev) {
-    prev = line->prev;
-    if (line->locked || line->unsupported || !strncmp(line->comment, ";@", 2)) {
-      continue;
-    }
-    switch (line->op) {
-    case OP_LDAA:
-    case OP_LDAB:
-    case OP_CLRA:
-    case OP_CLRB:
-    case OP_TAB:
-    case OP_TBA:
-      break;
-    default:
-      continue;
-    }
-
-    if (!(line->live & instructions[line->op].write)) {
-      remove_instruction(prog, line);
-      changed = true;
-    }
-  }
-  return changed;
-}
+// Backward liveness analysis
 
 static bool analyze_liveness_lines(Line *tail, int live_at_return)
 {
@@ -2737,6 +2264,8 @@ static void analyze_liveness(Line *tail, int live_at_return)
 }
 
 static const Saved unknown_saved = { .kind = SAVE_UNKNOWN };
+
+// Check calling conventions
 
 static bool same_saved(Saved a, Saved b)
 {
@@ -2898,6 +2427,418 @@ static int lint(Program *prog)
   return status;
 }
 
+// Branch distances
+
+// Count [first, end) using the maximum size of each Jxx.
+static bool fits_in_bytes(const Line *first, const Line *end, int limit)
+{
+  for (const Line *p = first; p != end; p = p->next) {
+    if (!p || is_register_barrier(p)) {
+      return false;
+    }
+    if (p->op == OP_NONE || p->op == OP_LABEL) {
+      continue;
+    }
+    int size = instructions[p->op].size[p->mode];
+    if (!size || size > limit) {
+      return false;
+    }
+    limit -= size;
+  }
+  return true;
+}
+
+static bool is_branch_in_range(const Line *line)
+{
+  // A backward displacement includes the two bytes of BRA itself.
+  return fits_in_bytes(line->next, line->target, 127)
+      || fits_in_bytes(line->target, line, 126);
+}
+
+// Branch simplification
+
+// BRA L / L: -> L:
+static bool remove_branches_to_next(Program *prog)
+{
+  bool changed = false;
+  Line *last = NULL;
+
+  for (Line *line = prog->head; line; line = line->next) {
+    line->representative = NULL;
+  }
+
+  Line *prev;
+  for (Line *line = prog->tail; line; line = prev) {
+    prev = line->prev;
+    if (line->locked || line->unsupported) {
+      last = NULL;
+      continue;
+    }
+    if (line->op == OP_NONE) {
+      continue;
+    }
+    if (line->op == OP_LABEL) {
+      if (!last) {
+        last = line;
+      }
+      line->representative = last;
+      continue;
+    }
+
+    // Do not turn a trailing ;@ comment into a directive.
+    if (last && line->target && line->target->representative == last
+        && strncmp(line->comment, ";@", 2)) {
+      remove_instruction(prog, line);
+      changed = true;
+      continue;
+    }
+    last = NULL;
+  }
+  return changed;
+}
+
+// JMP L1 / ... / L1: JMP L2 -> JMP L2
+static Line *follow_jumps(Line *label)
+{
+  Line *p = label;
+  while (p->jump_target && !p->visited) {
+    p->visited = true;
+    p = p->jump_target;
+  }
+
+  // A visited label without a final target leads to a cycle.
+  Line *dest = p->visited ? p->final_target : p;
+  if (!dest) {
+    return NULL;
+  }
+  while (label->jump_target && !label->final_target) {
+    label->final_target = dest;
+    label = label->jump_target;
+  }
+  return dest;
+}
+
+static void redirect_jump(Line *line, Line *target)
+{
+  line->operand = target->label;
+  set_target(line, target);
+}
+
+static bool resolve_jump_chains(Program *prog)
+{
+  Line *target = NULL;
+  for (Line *line = prog->tail; line; line = line->prev) {
+    if (line->locked || line->unsupported) {
+      target = NULL;
+    } else if (line->op == OP_LABEL) {
+      line->jump_target = target;
+      line->visited = false;
+      line->final_target = NULL;
+    } else if (line->op != OP_NONE) {
+      target = line->op == OP_JMP ? line->target : NULL;
+    }
+  }
+
+  bool changed = false;
+  for (Line *line = prog->head; line; line = line->next) {
+    if (line->locked || line->op != OP_JMP || !line->target) {
+      continue;
+    }
+    Line *dest = follow_jumps(line->target);
+    if (dest && dest != line->target) {
+      redirect_jump(line, dest);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+// BCS L / BEQ L -> BLS L
+static Opcode or_branch_conditions(Opcode lhs, Opcode rhs)
+{
+  static const struct {
+    Opcode a, b, result;
+  } rules[] = {
+    // unsigned
+    // (x < y) || (x == y) -> x <= y
+    {OP_BCS, OP_BEQ, OP_BLS},
+    {OP_BCS, OP_BLS, OP_BLS},
+    {OP_BEQ, OP_BLS, OP_BLS},
+    {OP_BCC, OP_BHI, OP_BCC},
+    {OP_BNE, OP_BHI, OP_BNE},
+    {OP_BCC, OP_BLS, OP_BRA},
+    {OP_BNE, OP_BLS, OP_BRA},
+
+    // signed
+    {OP_BLT, OP_BEQ, OP_BLE},
+    {OP_BLT, OP_BLE, OP_BLE},
+    {OP_BEQ, OP_BLE, OP_BLE},
+    {OP_BGE, OP_BGT, OP_BGE},
+    {OP_BNE, OP_BGT, OP_BNE},
+    {OP_BGE, OP_BLE, OP_BRA},
+    {OP_BNE, OP_BLE, OP_BRA},
+  };
+
+  if (lhs == rhs) {
+    return lhs;
+  }
+  if (lhs == OP_BRA || rhs == OP_BRA || lhs == invert_branch(rhs)) {
+    return OP_BRA;
+  }
+  for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
+    Opcode a = rules[i].a;
+    Opcode b = rules[i].b;
+    if ((lhs == a && rhs == b) || (lhs == b && rhs == a)) {
+      return rules[i].result;
+    }
+  }
+  return OP_NONE;
+}
+
+static bool try_merge_branches(Program *prog, Line *second)
+{
+  Line *first = second->prev;
+  if (!second->target || !first || !first->target
+      || first->locked || first->unsupported
+      || !strncmp(first->comment, ";@", 2) || !strncmp(second->comment, ";@", 2)) {
+    return false;
+  }
+  Flow flow = instructions[first->op].flow;
+  if (flow != BXX && flow != JXX) {
+    return false;
+  }
+
+  bool long_form = instructions[second->op].flow == JXX || second->op == OP_JMP;
+  Opcode p = to_short_branch(first->op);
+  Opcode q = to_short_branch(second->op);
+  Opcode op;
+  if (first->target == second->target) {
+    op = or_branch_conditions(p, q);
+    if (op == OP_NONE) {
+      return false;
+    }
+  } else if (first->target == second->next) {
+    // !p && q == !(p || !q)
+    Opcode skip = q == OP_BRA ? p : or_branch_conditions(p, invert_branch(q));
+    if (skip == OP_NONE) {
+      return false;
+    }
+    if (skip == OP_BRA) {
+      remove_instruction(prog, first);
+      remove_instruction(prog, second);
+      return true;
+    }
+    op = invert_branch(skip);
+  } else {
+    if (q == OP_BRA) {
+      return false;
+    }
+    op = or_branch_conditions(p, q);
+    if (op == p) {
+      remove_instruction(prog, second);
+      return true;
+    }
+    // JMP may be one byte longer than Jxx.
+    if (op != OP_BRA || (long_form && !is_branch_in_range(second))) {
+      return false;
+    }
+    second->op = OP_BRA;
+    second->mnemonic = instructions[OP_BRA].name;
+    return true;
+  }
+
+  if (long_form) {
+    op = to_long_branch(op);
+  }
+  second->op = op;
+  second->mnemonic = instructions[op].name;
+  second->mode = address_mode(op, second->operand);
+  remove_instruction(prog, first);
+  return true;
+}
+
+static bool try_remove_unreachable(Program *prog, Line *line)
+{
+  Flow flow = instructions[line->op].flow;
+  if (flow != JUMP && flow != RETURN) {
+    return false;
+  }
+
+  Line *p = line->next;
+  if (!p || p->locked || p->unsupported) {
+    return false;
+  }
+  if (p->op == OP_NONE || p->op == OP_LABEL
+      || instructions[p->op].flow == DIRECTIVE) {
+    return false;
+  }
+  if (!strncmp(p->comment, ";@", 2)) {
+    return false;
+  }
+
+  remove_instruction(prog, p);
+  return true;
+}
+
+// Compare instructions
+
+static bool is_compare_branch(const Line *branch)
+{
+  Flow flow = instructions[branch->op].flow;
+  if (flow != BXX && flow != JXX) {
+    return false;
+  }
+
+  const Line *cmp = branch->prev;
+  const Line *op = branch->next;
+  if (!cmp || !op || is_register_barrier(cmp) || is_register_barrier(branch)
+      || is_register_barrier(op)) {
+    return false;
+  }
+  return cmp->op == OP_CMPA || cmp->op == OP_CMPB || cmp->op == OP_CPX
+      || cmp->op == OP_BITA || cmp->op == OP_BITB;
+}
+
+static bool same_operand(const Line *a, const Line *b)
+{
+  if (a->mode == IMMEDIATE) {
+    if (a->op == OP_CPX) {
+      WordExpr x, y;
+      return parse_imm16(a, &x) && parse_imm16(b, &y) && same_word_expr(x, y);
+    }
+    ByteExpr x, y;
+    return parse_imm8(a, &x) && parse_imm8(b, &y) && same_byte_expr(x, y);
+  }
+  Address x, y;
+  return parse_address(a, &x) && parse_address(b, &y) && same_address(x, y);
+}
+
+// CMPB #n / Bxx / CMPB #n -> CMPB #n / Bxx
+static bool try_remove_duplicate_compare(Program *prog, Line *branch)
+{
+  if (!is_compare_branch(branch)) {
+    return false;
+  }
+  Line *cmp = branch->prev;
+  Line *op = branch->next;
+  if (cmp->op != op->op || !same_operand(cmp, op)) {
+    return false;
+  }
+  remove_instruction(prog, op);
+  return true;
+}
+
+// CMPB #n / Bxx / SUBB #n -> SUBB #n / Bxx
+// BITB #n / Bxx / ANDB #n -> ANDB #n / Bxx
+static bool merge_compares(Program *prog)
+{
+  bool changed = false;
+  for (Line *branch = prog->head; branch; branch = branch->next) {
+    if (!branch->target || !is_compare_branch(branch)) {
+      continue;
+    }
+    Line *cmp = branch->prev;
+    Line *op = branch->next;
+    if (cmp->mode != IMMEDIATE || op->mode != IMMEDIATE) {
+      continue;
+    }
+    if (!((cmp->op == OP_CMPA && op->op == OP_SUBA)
+          || (cmp->op == OP_CMPB && op->op == OP_SUBB)
+          || (cmp->op == OP_BITA && op->op == OP_ANDA)
+          || (cmp->op == OP_BITB && op->op == OP_ANDB))) {
+      continue;
+    }
+
+    if (!same_operand(cmp, op)) {
+      continue;
+    }
+
+    // Only the taken path loses the old accumulator value.
+    if (branch->target->live & instructions[cmp->op].read) {
+      continue;
+    }
+
+    cmp->op = op->op;
+    cmp->mnemonic = op->mnemonic;
+    remove_instruction(prog, op);
+    changed = true;
+  }
+  return changed;
+}
+
+static bool simplify_branches(Program *prog)
+{
+  bool changed = remove_branches_to_next(prog);
+  if (resolve_jump_chains(prog)) {
+    remove_branches_to_next(prog);
+    changed = true;
+  }
+
+  Line *next;
+  for (Line *line = prog->head; line; line = next) {
+    if (line->locked || line->unsupported) {
+      next = line->next;
+      continue;
+    }
+    if (try_remove_duplicate_compare(prog, line)) {
+      changed = true;
+    }
+    while (try_remove_unreachable(prog, line)) {
+      changed = true;
+    }
+    next = line->next;
+    if (try_merge_branches(prog, line)) {
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+static bool remove_unused_labels(Program *prog)
+{
+  bool changed = false;
+  Line *next;
+  for (Line *line = prog->head; line; line = next) {
+    next = line->next;
+    if (!is_resolvable_label(line) || line->branch_count || line->export_line
+        || line->has_other_refs || line->locked || !strncmp(line->comment, ";@", 2)) {
+      continue;
+    }
+    if (*line->comment) {
+      line->op = OP_NONE;
+      line->label = "";
+    } else {
+      unlink_line(prog, line);
+    }
+    changed = true;
+  }
+  return changed;
+}
+
+// JMP -> BRA
+static void shorten_jumps(Program *prog)
+{
+  bool changed;
+  do {
+    changed = false;
+    for (Line *line = prog->head; line; line = line->next) {
+      if (line->op != OP_JMP || line->mode != EXTENDED || !line->target
+          || is_register_barrier(line) || is_register_barrier(line->target)) {
+        continue;
+      }
+      if (is_branch_in_range(line)) {
+        line->op = OP_BRA;
+        line->mnemonic = instructions[OP_BRA].name;
+        line->mode = RELATIVE;
+        changed = true;
+      }
+    }
+  } while (changed);
+}
+
+// Redundant instructions
+// LDAB foo / LDAB foo -> LDAB foo
+
 static bool is_redundant_instruction(const Line *line)
 {
   if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
@@ -2927,6 +2868,7 @@ static bool is_redundant_instruction(const Line *line)
   }
 }
 
+// Track flags affected by deletion until overwritten.
 static void mark_dirty(Line *line, int dirty)
 {
   while (line && dirty) {
@@ -2997,136 +2939,41 @@ static bool remove_redundant_instructions(Program *prog)
   return true;
 }
 
-static void dump_register_state(const Line *line)
-{
-  for (; line; line = line->next) {
-    const Registers *regs = &line->before;
-    printf("%d|%s|%s", line->lineno, line->mnemonic, line->operand);
-    const Value *list[] = {
-      value_of(regs, REG_A), value_of(regs, REG_B),
-      value_of(regs, REG_XH), value_of(regs, REG_XL),
-    };
-    const char *names[] = {"A", "B", "XH", "XL"};
-    for (int i = 0; i < 4; i++) {
-      const char *name = names[i];
-      if (list[i]->value_known) {
-        printf("|%s=%u", name, (unsigned)list[i]->value);
-      }
-      for (int j = list[i]->nlocations - 1; j >= 0; j--) {
-        Address loc = list[i]->locations[j];
-        if (loc.indexed) {
-          printf("|%s=[%u,x]", name, (unsigned)loc.expr.value);
-        } else {
-          printf("|%s=[%.*s", name, (int)loc.expr.len, loc.expr.symbol);
-          if (loc.expr.value) {
-            printf("%+d", (int16_t)loc.expr.value);
-          }
-          putchar(']');
-        }
-      }
-    }
-    if (value_of(regs, REG_A) == value_of(regs, REG_B)) {
-      printf("|A=B");
-    }
-    int offset;
-    if (get_x_sp_offset(regs, &offset)) {
-      printf("|X=SP%+d", offset);
-    }
-    printf("\n");
-  }
-}
+// Dead writes
+// LDAB foo / LDAB bar -> LDAB bar
 
-static bool shorten_instructions(Program *prog)
+static bool remove_dead_writes(Program *prog)
 {
   bool changed = false;
-
-  // Shortening preserves A and B, so Line.before remains valid for shorter_load().
-  for (Line *line = prog->head; line; line = line->next) {
-    if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
+  Line *prev;
+  for (Line *line = prog->tail; line; line = prev) {
+    prev = line->prev;
+    if (line->locked || line->unsupported || !strncmp(line->comment, ";@", 2)) {
       continue;
     }
-
-    Opcode op;
-    Value src;
     switch (line->op) {
     case OP_LDAA:
     case OP_LDAB:
-      src = byte_value(&line->before, line);
-      op = shorter_load(line, &src);
-      break;
-    case OP_ADDA:
-    case OP_ADDB:
-    case OP_SUBA:
-    case OP_SUBB:
-    case OP_EORA:
-    case OP_EORB:
-      src = byte_value(&line->before, line);
-      if (!src.value_known) {
-        continue;
-      }
-      op = shorter_alu(line, src.value);
+    case OP_CLRA:
+    case OP_CLRB:
+    case OP_TAB:
+    case OP_TBA:
       break;
     default:
       continue;
     }
 
-    if (op != OP_NONE) {
+    if (!(line->live & instructions[line->op].write)) {
+      remove_instruction(prog, line);
       changed = true;
-      line->op = op;
-      line->mnemonic = instructions[op].name;
-      line->operand = "";
-      line->mode = INHERENT;
     }
   }
   return changed;
 }
 
-// Count [first, end) using the maximum size of each Jxx.
-static bool fits_in_bytes(const Line *first, const Line *end, int limit)
-{
-  for (const Line *p = first; p != end; p = p->next) {
-    if (!p || is_register_barrier(p)) {
-      return false;
-    }
-    if (p->op == OP_NONE || p->op == OP_LABEL) {
-      continue;
-    }
-    int size = instructions[p->op].size[p->mode];
-    if (!size || size > limit) {
-      return false;
-    }
-    limit -= size;
-  }
-  return true;
-}
+// TSX
 
-static bool is_branch_in_range(const Line *line)
-{
-  // A backward displacement includes the two bytes of BRA itself.
-  return fits_in_bytes(line->next, line->target, 127)
-      || fits_in_bytes(line->target, line, 126);
-}
-
-static void shorten_jumps(Program *prog)
-{
-  bool changed;
-  do {
-    changed = false;
-    for (Line *line = prog->head; line; line = line->next) {
-      if (line->op != OP_JMP || line->mode != EXTENDED || !line->target
-          || is_register_barrier(line) || is_register_barrier(line->target)) {
-        continue;
-      }
-      if (is_branch_in_range(line)) {
-        line->op = OP_BRA;
-        line->mnemonic = instructions[OP_BRA].name;
-        line->mode = RELATIVE;
-        changed = true;
-      }
-    }
-  } while (changed);
-}
-
+// L: TSX -> TSX / L:
 static bool can_skip_tsx(const Line *branch, bool forward)
 {
   if (!x_is_sp_plus_1(&branch->before)) {
@@ -3261,6 +3108,9 @@ static bool remove_tsx(Program *prog)
   return false;
 }
 
+// Register and memory transfers
+
+// PSHB / LDAB foo / PULA -> TBA / LDAB foo
 static bool remove_stack_transfer(Program *prog)
 {
   for (Line *push = prog->head; push; push = push->next) {
@@ -3313,6 +3163,7 @@ static bool remove_stack_transfer(Program *prog)
   return false;
 }
 
+// STAB foo / ... / LDAB foo / STAB bar -> STAB foo / STAB bar / ...
 static Line *find_transfer_source(Line *load, MemoryRange src, MemoryRange dst)
 {
   const Registers *regs = &load->before;
@@ -3386,6 +3237,153 @@ static bool move_transfer(Program *prog)
   return false;
 }
 
+// Instruction shortening
+
+// ANDB #0 -> LDAB #0
+static void and0_to_lda0(Program *prog)
+{
+  for (Line *line = prog->head; line; line = line->next) {
+    if (line->locked || line->unsupported || line->mode != IMMEDIATE) {
+      continue;
+    }
+    if (line->op != OP_ANDA && line->op != OP_ANDB) {
+      continue;
+    }
+    ByteExpr imm;
+    if (!parse_imm8(line, &imm) || imm.word.base != BASE_NONE || imm.word.value
+        || !strncmp(line->comment, ";@", 2)) {
+      continue;
+    }
+
+    if (line->op == OP_ANDA) {
+      line->op = OP_LDAA;
+    } else {
+      line->op = OP_LDAB;
+    }
+    line->mnemonic = instructions[line->op].name;
+  }
+}
+
+// LDAB #0 -> CLRB if C is dead
+// LDAB foo -> TAB if A == [foo]
+static Opcode shorter_load(const Line *line, const Value *src)
+{
+  if (src->value_known && src->value == 0 && !(line->live & C)) {
+    return line->op == OP_LDAA ? OP_CLRA : OP_CLRB;
+  }
+
+  const Registers *regs = &line->before;
+  const Value *a = value_of(regs, REG_A);
+  const Value *b = value_of(regs, REG_B);
+  // INC from 127 and DEC from 128 set V. A load clears V.
+  if (line->op == OP_LDAA) {
+    if (src->regs & REG_B) {
+      return OP_TBA;
+    }
+    if (!src->value_known || !a->value_known) {
+      return OP_NONE;
+    }
+    if (a->value != 127 && (uint8_t)(a->value + 1) == src->value) {
+      return OP_INCA;
+    }
+    if (a->value != 128 && (uint8_t)(a->value - 1) == src->value) {
+      return OP_DECA;
+    }
+  }
+  if (line->op == OP_LDAB) {
+    if (src->regs & REG_A) {
+      return OP_TAB;
+    }
+    if (!src->value_known || !b->value_known) {
+      return OP_NONE;
+    }
+    if (b->value != 127 && (uint8_t)(b->value + 1) == src->value) {
+      return OP_INCB;
+    }
+    if (b->value != 128 && (uint8_t)(b->value - 1) == src->value) {
+      return OP_DECB;
+    }
+  }
+  return OP_NONE;
+}
+
+// ADDB #1 -> INCB if H and C are dead
+static Opcode shorter_alu(const Line *line, int value)
+{
+  static const struct {
+    Opcode op;
+    int value;
+    Opcode replacement;
+    int flags;
+  } rules[] = {
+    {OP_ADDA,   1, OP_INCA, H | C},
+    {OP_ADDB,   1, OP_INCB, H | C},
+    {OP_SUBA,   1, OP_DECA, C},
+    {OP_SUBB,   1, OP_DECB, C},
+    {OP_ADDA, 255, OP_DECA, H | C},
+    {OP_ADDB, 255, OP_DECB, H | C},
+    {OP_SUBA, 255, OP_INCA, C},
+    {OP_SUBB, 255, OP_INCB, C},
+    {OP_EORA, 255, OP_COMA, C},
+    {OP_EORB, 255, OP_COMB, C},
+  };
+
+  for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
+    if (rules[i].op == line->op && rules[i].value == value
+        && !(line->live & rules[i].flags)) {
+      return rules[i].replacement;
+    }
+  }
+  return OP_NONE;
+}
+
+static bool shorten_instructions(Program *prog)
+{
+  bool changed = false;
+
+  // Shortening preserves A and B, so Line.before remains valid for shorter_load().
+  for (Line *line = prog->head; line; line = line->next) {
+    if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
+      continue;
+    }
+
+    Opcode op;
+    Value src;
+    switch (line->op) {
+    case OP_LDAA:
+    case OP_LDAB:
+      src = byte_value(&line->before, line);
+      op = shorter_load(line, &src);
+      break;
+    case OP_ADDA:
+    case OP_ADDB:
+    case OP_SUBA:
+    case OP_SUBB:
+    case OP_EORA:
+    case OP_EORB:
+      src = byte_value(&line->before, line);
+      if (!src.value_known) {
+        continue;
+      }
+      op = shorter_alu(line, src.value);
+      break;
+    default:
+      continue;
+    }
+
+    if (op != OP_NONE) {
+      changed = true;
+      line->op = op;
+      line->mnemonic = instructions[op].name;
+      line->operand = "";
+      line->mode = INHERENT;
+    }
+  }
+  return changed;
+}
+
+// Optimization
+
 static void optimize(Program *prog)
 {
   int live_at_return = ALL;
@@ -3394,18 +3392,22 @@ static void optimize(Program *prog)
   }
   and0_to_lda0(prog);
 
+  // Repeat analysis after each transformation.
   for (;;) {
+    // Simplify branches before data flow analysis.
     bool changed = simplify_branches(prog);
     changed |= remove_unused_labels(prog);
     if (changed) {
       continue;
     }
 
+    // Backward: live registers and flags.
     analyze_liveness(prog->tail, live_at_return);
     if (merge_compares(prog)) {
       continue;
     }
 
+    // Forward: register values and flags.
     analyze_registers(prog->head);
 
     if (options.move_tsx) {
@@ -3438,7 +3440,49 @@ static void optimize(Program *prog)
     break;
   }
 
+  // Shorten jumps after all other transformations.
   shorten_jumps(prog);
+}
+
+// Output
+
+static void dump_register_state(const Line *line)
+{
+  for (; line; line = line->next) {
+    const Registers *regs = &line->before;
+    printf("%d|%s|%s", line->lineno, line->mnemonic, line->operand);
+    const Value *list[] = {
+      value_of(regs, REG_A), value_of(regs, REG_B),
+      value_of(regs, REG_XH), value_of(regs, REG_XL),
+    };
+    const char *names[] = {"A", "B", "XH", "XL"};
+    for (int i = 0; i < 4; i++) {
+      const char *name = names[i];
+      if (list[i]->value_known) {
+        printf("|%s=%u", name, (unsigned)list[i]->value);
+      }
+      for (int j = list[i]->nlocations - 1; j >= 0; j--) {
+        Address loc = list[i]->locations[j];
+        if (loc.indexed) {
+          printf("|%s=[%u,x]", name, (unsigned)loc.expr.value);
+        } else {
+          printf("|%s=[%.*s", name, (int)loc.expr.len, loc.expr.symbol);
+          if (loc.expr.value) {
+            printf("%+d", (int16_t)loc.expr.value);
+          }
+          putchar(']');
+        }
+      }
+    }
+    if (value_of(regs, REG_A) == value_of(regs, REG_B)) {
+      printf("|A=B");
+    }
+    int offset;
+    if (get_x_sp_offset(regs, &offset)) {
+      printf("|X=SP%+d", offset);
+    }
+    printf("\n");
+  }
 }
 
 static void output(Line *line)
