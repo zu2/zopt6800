@@ -55,24 +55,24 @@ typedef struct {
   const char *symbol;
   size_t len;
   uint16_t value;
-} Expr;
+} WordExpr;
 
 typedef struct {
-  Expr expr;
+  WordExpr expr;
   bool indexed;
 } Address;
 
 typedef enum {
-  IMM_BYTE,
-  IMM_HIGH,
-  IMM_LOW,
-  IMM_WORD,
-} ImmKind;
+  BYTE_NONE,
+  BYTE_VALUE,
+  BYTE_HIGH,
+  BYTE_LOW,
+} BytePart;
 
 typedef struct {
-  Expr expr;
-  ImmKind kind;
-} Immediate;
+  WordExpr word;
+  BytePart part;
+} ByteExpr;
 
 typedef struct {
   Address addr;
@@ -97,7 +97,7 @@ enum {
 
 typedef struct {
   int regs;  // Registers holding this byte, or 0 if unused.
-  Immediate imm;
+  ByteExpr expr;
   bool value_known;
   uint8_t value;
   int nlocations;
@@ -1339,7 +1339,7 @@ static bool is_register_barrier(const Line *line)
       || instructions[line->op].flow == DIRECTIVE || !strncmp(line->comment, ";@", 2);
 }
 
-static const char *parse_expr(const char *p, Expr *expr);
+static const char *parse_expr(const char *p, WordExpr *expr);
 
 static bool parse_address(const Line *line, Address *addr)
 {
@@ -1374,7 +1374,7 @@ static Address next_byte(Address addr)
   return addr;
 }
 
-static bool same_symbol(Expr a, Expr b)
+static bool same_symbol(WordExpr a, WordExpr b)
 {
   if (!a.symbol || !b.symbol) {
     return a.symbol == b.symbol;
@@ -1382,7 +1382,7 @@ static bool same_symbol(Expr a, Expr b)
   return a.len == b.len && !memcmp(a.symbol, b.symbol, a.len);
 }
 
-static bool same_expr(Expr a, Expr b)
+static bool same_word_expr(WordExpr a, WordExpr b)
 {
   return a.value == b.value && same_symbol(a, b);
 }
@@ -1426,17 +1426,17 @@ static void copy_register(Registers *regs, int dst, int src)
   v->regs |= dst;
 }
 
-static bool get_x_expr(const Registers *regs, Expr *expr)
+static bool get_word_expr(const Registers *regs, int high, int low, WordExpr *expr)
 {
-  const Value *h = value_of(regs, REG_XH);
-  const Value *l = value_of(regs, REG_XL);
-  if (h->imm.kind == IMM_HIGH && l->imm.kind == IMM_LOW
-      && h->imm.expr.symbol && same_expr(h->imm.expr, l->imm.expr)) {
-    *expr = h->imm.expr;
+  const Value *h = value_of(regs, high);
+  const Value *l = value_of(regs, low);
+  if (h->expr.part == BYTE_HIGH && l->expr.part == BYTE_LOW
+      && same_word_expr(h->expr.word, l->expr.word)) {
+    *expr = h->expr.word;
     return true;
   }
   if (h->value_known && l->value_known) {
-    *expr = (Expr){.value = (h->value << 8) | l->value};
+    *expr = (WordExpr){.value = (h->value << 8) | l->value};
     return true;
   }
   return false;
@@ -1445,8 +1445,8 @@ static bool get_x_expr(const Registers *regs, Expr *expr)
 static Address resolve_address(Address addr, const Registers *regs)
 {
   // LDX #_a-1, LDAB 1,X -> _a
-  Expr x;
-  if (addr.indexed && get_x_expr(regs, &x)) {
+  WordExpr x;
+  if (addr.indexed && get_word_expr(regs, REG_XH, REG_XL, &x)) {
     x.value += addr.expr.value;
     addr.expr = x;
     addr.indexed = false;
@@ -1454,9 +1454,9 @@ static Address resolve_address(Address addr, const Registers *regs)
   return addr;
 }
 
-static bool same_immediate(Immediate a, Immediate b)
+static bool same_byte_expr(ByteExpr a, ByteExpr b)
 {
-  return a.kind == b.kind && same_expr(a.expr, b.expr);
+  return a.part == b.part && same_word_expr(a.word, b.word);
 }
 
 static bool same_base(Address a, Address b)
@@ -1466,7 +1466,7 @@ static bool same_base(Address a, Address b)
 
 static bool same_address(Address a, Address b)
 {
-  return a.indexed == b.indexed && same_expr(a.expr, b.expr);
+  return a.indexed == b.indexed && same_word_expr(a.expr, b.expr);
 }
 
 static bool x_is_sp_plus_1(const Registers *regs)
@@ -1525,9 +1525,9 @@ static bool may_overlap(MemoryRange first, MemoryRange second, const Registers *
 
 // $ff81+5+_a -> _a + $ff86
 // Return the first character after the expression, or NULL on error.
-static const char *parse_expr(const char *p, Expr *expr)
+static const char *parse_expr(const char *p, WordExpr *expr)
 {
-  *expr = (Expr){0};
+  *expr = (WordExpr){0};
   bool subtract = false;
   for (;;) {
     if (!subtract && *p == '-') {
@@ -1570,74 +1570,59 @@ static const char *parse_expr(const char *p, Expr *expr)
   }
 }
 
-static bool parse_imm(const Line *line, Immediate *imm)
+static ByteExpr high_byte(WordExpr word)
 {
-  if (line->mode != IMMEDIATE) {
+  if (word.symbol) {
+    return (ByteExpr){word, BYTE_HIGH};
+  }
+  word.value >>= 8;
+  return (ByteExpr){word, BYTE_VALUE};
+}
+
+static ByteExpr low_byte(WordExpr word)
+{
+  if (word.symbol) {
+    return (ByteExpr){word, BYTE_LOW};
+  }
+  word.value &= 0xff;
+  return (ByteExpr){word, BYTE_VALUE};
+}
+
+static bool parse_imm8(const Line *line, ByteExpr *expr)
+{
+  if (line->mode != IMMEDIATE || instructions[line->op].size[IMMEDIATE] != 2) {
     return false;
   }
 
   const char *p = line->operand + 1;
-  switch (instructions[line->op].size[IMMEDIATE]) {
-  case 2:
-    imm->kind = IMM_BYTE;
-    if (*p == '<') {
-      imm->kind = IMM_LOW;
-      p++;
-    } else if (*p == '>') {
-      imm->kind = IMM_HIGH;
-      p++;
-    }
-    break;
-  case 3:
-    imm->kind = IMM_WORD;
-    break;
-  default:
-    return false;
+  char prefix = *p;
+  if (prefix == '<' || prefix == '>') {
+    p++;
   }
-
-  const char *end = parse_expr(p, &imm->expr);
+  WordExpr word;
+  const char *end = parse_expr(p, &word);
   if (!end || *end) {
     return false;
   }
 
   // Select the byte after evaluating the whole expression.
-  if (!imm->expr.symbol && imm->kind != IMM_WORD) {
-    if (imm->kind == IMM_HIGH) {
-      imm->expr.value >>= 8;
-    }
-    imm->expr.value &= 0xff;
-    imm->kind = IMM_BYTE;
-  }
-  return true;
-}
-
-static bool parse_imm16(const Line *line, Immediate *high, Immediate *low)
-{
-  Immediate imm;
-  if (!parse_imm(line, &imm) || imm.kind != IMM_WORD) {
-    return false;
-  }
-
-  *high = *low = imm;
-  if (imm.expr.symbol) {
-    high->kind = IMM_HIGH;
-    low->kind = IMM_LOW;
+  if (prefix == '>') {
+    *expr = high_byte(word);
+  } else if (prefix == '<' || !word.symbol) {
+    *expr = low_byte(word);
   } else {
-    high->kind = low->kind = IMM_BYTE;
-    high->expr.value >>= 8;
-    low->expr.value &= 0xff;
+    *expr = (ByteExpr){word, BYTE_VALUE};
   }
   return true;
 }
 
-static bool parse_imm_value(const Line *line, uint16_t *value)
+static bool parse_imm16(const Line *line, WordExpr *expr)
 {
-  Immediate imm;
-  if (!parse_imm(line, &imm) || imm.expr.symbol) {
+  if (line->mode != IMMEDIATE || instructions[line->op].size[IMMEDIATE] != 3) {
     return false;
   }
-  *value = imm.expr.value;
-  return true;
+  const char *end = parse_expr(line->operand + 1, expr);
+  return end && !*end;
 }
 
 static void and0_to_lda0(Program *prog)
@@ -1649,8 +1634,9 @@ static void and0_to_lda0(Program *prog)
     if (line->op != OP_ANDA && line->op != OP_ANDB) {
       continue;
     }
-    uint16_t value;
-    if (!parse_imm_value(line, &value) || value != 0 || !strncmp(line->comment, ";@", 2)) {
+    ByteExpr imm;
+    if (!parse_imm8(line, &imm) || imm.word.symbol || imm.word.value
+        || !strncmp(line->comment, ";@", 2)) {
       continue;
     }
 
@@ -1774,8 +1760,12 @@ static bool is_compare_branch(const Line *branch)
 static bool same_operand(const Line *a, const Line *b)
 {
   if (a->mode == IMMEDIATE) {
-    Immediate x, y;
-    return parse_imm(a, &x) && parse_imm(b, &y) && same_immediate(x, y);
+    if (a->op == OP_CPX) {
+      WordExpr x, y;
+      return parse_imm16(a, &x) && parse_imm16(b, &y) && same_word_expr(x, y);
+    }
+    ByteExpr x, y;
+    return parse_imm8(a, &x) && parse_imm8(b, &y) && same_byte_expr(x, y);
   }
   Address x, y;
   return parse_address(a, &x) && parse_address(b, &y) && same_address(x, y);
@@ -1995,28 +1985,28 @@ static bool is_cpx_zero(const Line *line)
   if (line->op != OP_CPX) {
     return false;
   }
-  uint16_t value;
-  return parse_imm_value(line, &value) && value == 0;
+  WordExpr imm;
+  return parse_imm16(line, &imm) && !imm.symbol && imm.value == 0;
 }
 
-static void add_immediate(Value *reg, Immediate imm)
+static void add_byte_expr(Value *reg, ByteExpr imm)
 {
-  if (imm.expr.symbol) {
-    if (!reg->imm.expr.symbol) {
-      reg->imm = imm;
+  if (imm.word.symbol) {
+    if (reg->expr.part == BYTE_NONE) {
+      reg->expr = imm;
     }
   } else if (!reg->value_known) {
     reg->value_known = true;
-    reg->value = imm.expr.value;
+    reg->value = imm.word.value;
   }
 }
 
-static bool has_immediate(const Value *reg, Immediate imm)
+static bool has_byte_expr(const Value *reg, ByteExpr imm)
 {
-  if (imm.expr.symbol) {
-    return same_immediate(reg->imm, imm);
+  if (imm.word.symbol) {
+    return same_byte_expr(reg->expr, imm);
   }
-  return reg->value_known && reg->value == imm.expr.value;
+  return reg->value_known && reg->value == imm.word.value;
 }
 
 // Each immediate or location belongs to at most one Value.
@@ -2031,19 +2021,19 @@ static void unify_values(Value *dst, Value *src)
     dst->value_known = true;
     dst->value = src->value;
   }
-  if (!dst->imm.expr.symbol) {
-    dst->imm = src->imm;
+  if (dst->expr.part == BYTE_NONE) {
+    dst->expr = src->expr;
   }
   for (int i = 0; i < src->nlocations && dst->nlocations < MAX_LOCATIONS; i++) {
     dst->locations[dst->nlocations++] = src->locations[i];
   }
 }
 
-static int find_immediate(const Registers *regs, Immediate imm)
+static int find_byte_expr(const Registers *regs, ByteExpr imm)
 {
   for (int i = 0; i < MAX_VALUES; i++) {
     const Value *v = &regs->values[i];
-    if (v->regs && has_immediate(v, imm)) {
+    if (v->regs && has_byte_expr(v, imm)) {
       return i;
     }
   }
@@ -2065,13 +2055,13 @@ static Value byte_value(const Registers *regs, const Line *line)
 {
   Value v = {0};
   if (line->mode == IMMEDIATE) {
-    Immediate imm;
-    if (parse_imm(line, &imm) && imm.kind != IMM_WORD) {
-      int i = find_immediate(regs, imm);
+    ByteExpr imm;
+    if (parse_imm8(line, &imm)) {
+      int i = find_byte_expr(regs, imm);
       if (i >= 0) {
         return regs->values[i];
       }
-      add_immediate(&v, imm);
+      add_byte_expr(&v, imm);
     }
   } else {
     Address addr;
@@ -2086,20 +2076,20 @@ static Value byte_value(const Registers *regs, const Line *line)
   return v;
 }
 
-static void record_immediate(Registers *regs, int reg, Immediate imm)
+static void record_byte_expr(Registers *regs, int reg, ByteExpr imm)
 {
   Value *v = mutable_value(regs, reg);
-  int i = find_immediate(regs, imm);
+  int i = find_byte_expr(regs, imm);
   if (i >= 0) {
     unify_values(&regs->values[i], v);
   } else {
-    add_immediate(v, imm);
+    add_byte_expr(v, imm);
   }
 }
 
 static void record_number(Registers *regs, int reg, uint8_t value)
 {
-  record_immediate(regs, reg, (Immediate){.kind = IMM_BYTE, .expr.value = value});
+  record_byte_expr(regs, reg, (ByteExpr){.part = BYTE_VALUE, .word.value = value});
 }
 
 static void record_location(Registers *regs, int reg, Address addr)
@@ -2116,9 +2106,9 @@ static void record_location(Registers *regs, int reg, Address addr)
 static void record_byte(Registers *regs, int reg, const Line *line)
 {
   if (line->mode == IMMEDIATE) {
-    Immediate imm;
-    if (parse_imm(line, &imm)) {
-      record_immediate(regs, reg, imm);
+    ByteExpr imm;
+    if (parse_imm8(line, &imm)) {
+      record_byte_expr(regs, reg, imm);
     }
     return;
   }
@@ -2132,10 +2122,10 @@ static void record_byte(Registers *regs, int reg, const Line *line)
 static void record_x(Registers *regs, const Line *line)
 {
   if (line->mode == IMMEDIATE) {
-    Immediate high, low;
-    if (parse_imm16(line, &high, &low)) {
-      record_immediate(regs, REG_XH, high);
-      record_immediate(regs, REG_XL, low);
+    WordExpr word;
+    if (parse_imm16(line, &word)) {
+      record_byte_expr(regs, REG_XH, high_byte(word));
+      record_byte_expr(regs, REG_XL, low_byte(word));
     }
     return;
   }
@@ -2302,8 +2292,8 @@ static int execute(Registers *regs, const Line *line)
 static bool merge_value(Value *reg, const Value *src)
 {
   bool changed = false;
-  if (reg->imm.expr.symbol && !same_immediate(reg->imm, src->imm)) {
-    reg->imm = (Immediate){0};
+  if (reg->expr.part != BYTE_NONE && !same_byte_expr(reg->expr, src->expr)) {
+    reg->expr = (ByteExpr){0};
     changed = true;
   }
   if (reg->value_known && (!src->value_known || reg->value != src->value)) {
@@ -2764,10 +2754,10 @@ static bool is_reload(const Line *line, const Registers *regs)
     return byte_value(regs, line).regs & REG_B;
   case OP_LDX:
     if (line->mode == IMMEDIATE) {
-      Immediate high, low;
-      return parse_imm16(line, &high, &low)
-          && has_immediate(value_of(regs, REG_XH), high)
-          && has_immediate(value_of(regs, REG_XL), low);
+      WordExpr word;
+      return parse_imm16(line, &word)
+          && has_byte_expr(value_of(regs, REG_XH), high_byte(word))
+          && has_byte_expr(value_of(regs, REG_XL), low_byte(word));
     }
     return parse_location(line, &addr)
         && has_location(value_of(regs, REG_XH), addr)
