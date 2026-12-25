@@ -54,6 +54,7 @@ typedef struct Call Call;
 typedef enum {
   BASE_NONE,
   BASE_SYMBOL,
+  BASE_SP,
 } ExprBase;
 
 typedef struct {
@@ -112,8 +113,6 @@ typedef struct {
 
 typedef struct {
   Value values[MAX_VALUES];
-  bool x_sp_known;
-  int x_sp_offset;  // X - (SP + 1)
   int n_regs;  // Registers whose sign bit matches N
   int z_regs;  // Registers whose zero test matches Z
   int clear_flags;  // Flags known to be clear
@@ -1454,7 +1453,8 @@ static Address resolve_address(Address addr, const Registers *regs)
   // LDX #_a-1, LDAB 1,X -> _a
   WordExpr x;
   if (addr.indexed
-      && get_word_expr(value_of(regs, REG_XH), value_of(regs, REG_XL), &x)) {
+      && get_word_expr(value_of(regs, REG_XH), value_of(regs, REG_XL), &x)
+      && x.base != BASE_SP) {
     x.value += addr.expr.value;
     addr.expr = x;
     addr.indexed = false;
@@ -1479,10 +1479,12 @@ static bool same_address(Address a, Address b)
 
 static bool get_x_sp_offset(const Registers *regs, int *offset)
 {
-  if (!regs->x_sp_known) {
+  WordExpr x;
+  if (!get_word_expr(value_of(regs, REG_XH), value_of(regs, REG_XL), &x)
+      || x.base != BASE_SP) {
     return false;
   }
-  *offset = regs->x_sp_offset + 1;
+  *offset = (int16_t)x.value;
   return true;
 }
 
@@ -1495,7 +1497,8 @@ static bool x_is_sp_plus_1(const Registers *regs)
 static bool is_stack_address(Address addr, const Registers *regs)
 {
   int offset;
-  return addr.indexed && get_x_sp_offset(regs, &offset) && offset + addr.expr.value >= 1;
+  return addr.indexed && get_x_sp_offset(regs, &offset)
+      && (int16_t)(offset + addr.expr.value) >= 1;
 }
 
 static bool parse_memory_range(const Line *line, MemoryRange *range)
@@ -1914,7 +1917,8 @@ static void add_location(Value *reg, Address addr, const Registers *before)
     return;
   }
   int offset;
-  if (addr.indexed && get_x_sp_offset(before, &offset) && offset + addr.expr.value < 1) {
+  if (addr.indexed && get_x_sp_offset(before, &offset)
+      && (int16_t)(offset + addr.expr.value) < 1) {
     return;
   }
   reg->locations[reg->nlocations++] = addr;
@@ -1944,7 +1948,7 @@ static void release_stack(Value *reg, const Registers *before)
   for (int i = 0; i < reg->nlocations; i++) {
     Address loc = reg->locations[i];
     // INS and PUL release the byte at the old SP + 1.
-    if (loc.indexed && offset + loc.expr.value <= 1) {
+    if (loc.indexed && (int16_t)(offset + loc.expr.value) <= 1) {
       continue;
     }
     reg->locations[n++] = loc;
@@ -2201,21 +2205,29 @@ static void record_x(Registers *regs, const Line *line)
   }
 }
 
-static void adjust_x_sp_offset(Registers *regs, const Registers *before, int delta)
+static void adjust_sp(Registers *regs, int delta)
 {
-  if (!before->x_sp_known) {
-    return;
+  for (int i = 0; i < MAX_VALUES; i++) {
+    Value *v = &regs->values[i];
+    if (v->regs && v->expr.word.base == BASE_SP) {
+      v->expr.word.value += delta;
+    }
   }
-  int offset = before->x_sp_offset + delta;
-  if (offset >= INT16_MIN && offset <= INT16_MAX) {
-    regs->x_sp_known = true;
-    regs->x_sp_offset = offset;
+}
+
+static void invalidate_sp(Registers *regs)
+{
+  for (int i = 0; i < MAX_VALUES; i++) {
+    Value *v = &regs->values[i];
+    if (v->regs && v->expr.word.base == BASE_SP) {
+      v->expr = (ByteExpr){0};
+    }
   }
 }
 
 static int execute(Registers *regs, const Line *line)
 {
-  if (line->op == OP_TSX && x_is_sp_plus_1(regs)) {
+  if ((line->op == OP_TSX || line->op == OP_TXS) && x_is_sp_plus_1(regs)) {
     return 0;
   }
 
@@ -2229,9 +2241,6 @@ static int execute(Registers *regs, const Line *line)
   if ((line->op == OP_TAB || line->op == OP_TBA)
       && value_of(regs, REG_A) == value_of(regs, REG_B)) {
     changes &= ~(A | B);
-  }
-  if (line->op == OP_TXS && x_is_sp_plus_1(&before)) {
-    changes &= ~S;
   }
 
   regs->n_regs &= ~changes;
@@ -2253,9 +2262,6 @@ static int execute(Registers *regs, const Line *line)
   if (changes & X) {
     new_value(regs, REG_XH);
     new_value(regs, REG_XL);
-  }
-  if (changes & (X | S)) {
-    regs->x_sp_known = false;
   }
 
   if ((changes & X) || line->op == OP_LDS) {
@@ -2299,9 +2305,22 @@ static int execute(Registers *regs, const Line *line)
     }
     break;
   case OP_TSX:
-  case OP_TXS:
-    regs->x_sp_known = true;
-    regs->x_sp_offset = 0;
+    record_word_expr(regs, REG_XH, REG_XL, (WordExpr){.base = BASE_SP, .value = 1});
+    break;
+  case OP_TXS: {
+    invalidate_sp(regs);
+    // X keeps its value and locations, but now equals SP + 1.
+    Value *h = mutable_value(regs, REG_XH);
+    Value *l = mutable_value(regs, REG_XL);
+    if (h != l) {
+      WordExpr x = {.base = BASE_SP, .value = 1};
+      h->expr = high_byte(x);
+      l->expr = low_byte(x);
+    }
+    break;
+  }
+  case OP_LDS:
+    invalidate_sp(regs);
     break;
   case OP_ADCA:
   case OP_SBCA:
@@ -2315,18 +2334,17 @@ static int execute(Registers *regs, const Line *line)
       word.value += delta;
       record_word_expr(regs, REG_XH, REG_XL, word);
     }
-    adjust_x_sp_offset(regs, &before, delta);
     break;
   }
   case OP_DES:
   case OP_PSHA:
   case OP_PSHB:
-    adjust_x_sp_offset(regs, &before, 1);
+    adjust_sp(regs, 1);
     break;
   case OP_INS:
   case OP_PULA:
   case OP_PULB:
-    adjust_x_sp_offset(regs, &before, -1);
+    adjust_sp(regs, -1);
     break;
   case OP_CLRA:
     record_number(regs, REG_A, 0);
@@ -2466,10 +2484,6 @@ static bool merge_registers(Line *label, const Registers *src)
     regs->set_flags &= src->set_flags;
     changed = true;
   }
-  if (regs->x_sp_known && (!src->x_sp_known || regs->x_sp_offset != src->x_sp_offset)) {
-    regs->x_sp_known = false;
-    changed = true;
-  }
   return changed;
 }
 
@@ -2525,7 +2539,7 @@ static void execute_call(Registers *regs, const Call *call)
   for (int i = 0; i < MAX_VALUES; i++) {
     regs->values[i].nlocations = 0;
   }
-  regs->x_sp_known = false;
+  invalidate_sp(regs);
   regs->n_regs = (keeps & N) ? regs->n_regs & keeps : 0;
   regs->z_regs = (keeps & Z) ? regs->z_regs & keeps : 0;
   regs->clear_flags &= keeps;
