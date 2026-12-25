@@ -1,0 +1,10 @@
+1|ldaa|#7
+2|tab||A=7
+3|staa|buf|A=7|B=7|A=B
+4|ldx|#$1234|A=7|A=[buf]|B=7|B=[buf]|A=B
+5|jsr|save|A=7|A=[buf]|B=7|B=[buf]|XH=18|XL=52|A=B
+6|jsr|load|A=7|B=7|XH=18|XL=52|A=B
+7|tsx||A=7
+8|staa|0,x|A=7|X=SP+1
+9|jsr|save|A=7|A=[0,x]|X=SP+1
+10|rts||A=7

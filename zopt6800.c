@@ -2430,6 +2430,32 @@ static void record_equal(Registers *regs, const Line *cmp)
   }
 }
 
+static void execute_call(Registers *regs, const Call *call)
+{
+  if (!call || !call->keeps) {
+    *regs = initial_registers;
+    return;
+  }
+
+  if (!(call->keeps & A)) {
+    new_value(regs, REG_A);
+  }
+  if (!(call->keeps & B)) {
+    new_value(regs, REG_B);
+  }
+  if (!(call->keeps & X)) {
+    new_value(regs, REG_XH);
+    new_value(regs, REG_XL);
+  }
+
+  for (int i = 0; i < MAX_VALUES; i++) {
+    regs->values[i].nlocations = 0;
+  }
+  regs->x_sp_known = false;
+  regs->n_regs = regs->z_regs = 0;
+  regs->clear_flags = regs->set_flags = 0;
+}
+
 static bool analyze_lines(Line *head)
 {
   Registers regs = initial_registers;
@@ -2465,7 +2491,11 @@ static bool analyze_lines(Line *head)
     }
 
     line->before = regs;
-    if (flow == CALL || flow == INTERRUPT) {
+    if (flow == CALL) {
+      execute_call(&regs, call_for_line(line));
+      continue;
+    }
+    if (flow == INTERRUPT) {
       regs = initial_registers;
       continue;
     }
