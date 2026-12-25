@@ -51,10 +51,16 @@ static bool set_option(Options *opts, const char *name, const char *value)
 typedef struct Line Line;
 typedef struct Call Call;
 
+typedef enum {
+  BASE_NONE,
+  BASE_SYMBOL,
+} ExprBase;
+
 typedef struct {
   const char *symbol;
   size_t len;
   uint16_t value;
+  ExprBase base;
 } WordExpr;
 
 typedef struct {
@@ -1357,7 +1363,7 @@ static bool parse_address(const Line *line, Address *addr)
     return false;
   }
   if (addr->indexed) {
-    return !addr->expr.symbol && addr->expr.value <= 255 && !strcasecmp(end, ",x");
+    return addr->expr.base == BASE_NONE && addr->expr.value <= 255 && !strcasecmp(end, ",x");
   }
   return !*end;
 }
@@ -1365,7 +1371,7 @@ static bool parse_address(const Line *line, Address *addr)
 static bool parse_location(const Line *line, Address *addr)
 {
   // Leave numeric absolute addresses alone.
-  return parse_address(line, addr) && (addr->indexed || addr->expr.symbol);
+  return parse_address(line, addr) && (addr->indexed || addr->expr.base == BASE_SYMBOL);
 }
 
 static Address next_byte(Address addr)
@@ -1374,17 +1380,20 @@ static Address next_byte(Address addr)
   return addr;
 }
 
-static bool same_symbol(WordExpr a, WordExpr b)
+static bool same_word_base(WordExpr a, WordExpr b)
 {
-  if (!a.symbol || !b.symbol) {
-    return a.symbol == b.symbol;
+  if (a.base != b.base) {
+    return false;
+  }
+  if (a.base != BASE_SYMBOL) {
+    return true;
   }
   return a.len == b.len && !memcmp(a.symbol, b.symbol, a.len);
 }
 
 static bool same_word_expr(WordExpr a, WordExpr b)
 {
-  return a.value == b.value && same_symbol(a, b);
+  return a.value == b.value && same_word_base(a, b);
 }
 
 static int value_index(const Registers *regs, int reg)
@@ -1460,7 +1469,7 @@ static bool same_byte_expr(ByteExpr a, ByteExpr b)
 
 static bool same_base(Address a, Address b)
 {
-  return a.indexed == b.indexed && same_symbol(a.expr, b.expr);
+  return a.indexed == b.indexed && same_word_base(a.expr, b.expr);
 }
 
 static bool same_address(Address a, Address b)
@@ -1509,12 +1518,12 @@ static bool may_overlap(MemoryRange first, MemoryRange second, const Registers *
         || (uint16_t)(a.expr.value - b.expr.value) < second.size;
   }
 
-  if ((a.expr.symbol && is_stack_address(b, regs))
-      || (b.expr.symbol && is_stack_address(a, regs))) {
+  if ((a.expr.base == BASE_SYMBOL && is_stack_address(b, regs))
+      || (b.expr.base == BASE_SYMBOL && is_stack_address(a, regs))) {
     return false;
   }
 
-  if (!a.expr.symbol || !b.expr.symbol || !noalias_prefix) {
+  if (a.expr.base != BASE_SYMBOL || b.expr.base != BASE_SYMBOL || !noalias_prefix) {
     return true;
   }
   size_t len = strlen(noalias_prefix);
@@ -1554,9 +1563,10 @@ static const char *parse_expr(const char *p, WordExpr *expr)
     } else {
       // At most one symbol, with a positive sign.
       const char *end = skip_symbol((char *)p);
-      if (end == p || subtract || expr->symbol) {
+      if (end == p || subtract || expr->base != BASE_NONE) {
         return NULL;
       }
+      expr->base = BASE_SYMBOL;
       expr->symbol = p;
       expr->len = end - p;
       p = end;
@@ -1571,7 +1581,7 @@ static const char *parse_expr(const char *p, WordExpr *expr)
 
 static ByteExpr high_byte(WordExpr word)
 {
-  if (word.symbol) {
+  if (word.base != BASE_NONE) {
     return (ByteExpr){word, BYTE_HIGH};
   }
   word.value >>= 8;
@@ -1580,7 +1590,7 @@ static ByteExpr high_byte(WordExpr word)
 
 static ByteExpr low_byte(WordExpr word)
 {
-  if (word.symbol) {
+  if (word.base != BASE_NONE) {
     return (ByteExpr){word, BYTE_LOW};
   }
   word.value &= 0xff;
@@ -1607,7 +1617,7 @@ static bool parse_imm8(const Line *line, ByteExpr *expr)
   // Select the byte after evaluating the whole expression.
   if (prefix == '>') {
     *expr = high_byte(word);
-  } else if (prefix == '<' || !word.symbol) {
+  } else if (prefix == '<' || word.base == BASE_NONE) {
     *expr = low_byte(word);
   } else {
     *expr = (ByteExpr){word, BYTE_VALUE};
@@ -1634,7 +1644,7 @@ static void and0_to_lda0(Program *prog)
       continue;
     }
     ByteExpr imm;
-    if (!parse_imm8(line, &imm) || imm.word.symbol || imm.word.value
+    if (!parse_imm8(line, &imm) || imm.word.base != BASE_NONE || imm.word.value
         || !strncmp(line->comment, ";@", 2)) {
       continue;
     }
@@ -1985,12 +1995,12 @@ static bool is_cpx_zero(const Line *line)
     return false;
   }
   WordExpr imm;
-  return parse_imm16(line, &imm) && !imm.symbol && imm.value == 0;
+  return parse_imm16(line, &imm) && imm.base == BASE_NONE && imm.value == 0;
 }
 
 static void add_byte_expr(Value *reg, ByteExpr imm)
 {
-  if (imm.word.symbol) {
+  if (imm.word.base != BASE_NONE) {
     if (reg->expr.part == BYTE_NONE) {
       reg->expr = imm;
     }
@@ -2002,7 +2012,7 @@ static void add_byte_expr(Value *reg, ByteExpr imm)
 
 static bool has_byte_expr(const Value *reg, ByteExpr imm)
 {
-  if (imm.word.symbol) {
+  if (imm.word.base != BASE_NONE) {
     return same_byte_expr(reg->expr, imm);
   }
   return reg->value_known && reg->value == imm.word.value;
@@ -2147,16 +2157,16 @@ static void record_word_arithmetic(Registers *regs, const Line *line)
 
   WordExpr result;
   if (add) {
-    if (lhs.symbol && rhs.symbol) {
+    if (lhs.base != BASE_NONE && rhs.base != BASE_NONE) {
       return;
     }
-    result = lhs.symbol ? lhs : rhs;
+    result = lhs.base != BASE_NONE ? lhs : rhs;
     result.value = lhs.value + rhs.value;
   } else {
-    if (rhs.symbol && !same_symbol(lhs, rhs)) {
+    if (rhs.base != BASE_NONE && !same_word_base(lhs, rhs)) {
       return;
     }
-    result = rhs.symbol ? (WordExpr){0} : lhs;
+    result = rhs.base != BASE_NONE ? (WordExpr){0} : lhs;
     result.value = lhs.value - rhs.value;
   }
   record_word_expr(regs, REG_A, REG_B, result);
