@@ -1,0 +1,58 @@
+	tsta
+	tpa
+	rts
+
+	tstb
+	adca	#0
+	rts
+
+	tsta
+	bpl	L1
+	incb
+L1:
+	rts
+
+	tstb
+	bne	L2
+	inca
+L2:
+	rts
+
+	ldaa	buf
+	beq	L3
+	incb
+L3:
+	clra
+	rts
+
+	cmpa	#1
+	cmpb	#<symbol
+	cmpa	0,x
+	cmpb	#0	;@keep
+	;@opt off
+	cmpa	#0
+	;@opt on
+	rts
+
+	tab
+	beq	L4
+	inca
+L4:
+	clra
+	rts
+
+	stab	buf
+	bitb	#1
+	tstb
+	beq	L5
+	inca
+L5:
+	clra
+	rts
+
+	ldaa	#1
+	tsta
+	beq	L6
+	incb
+L6:
+	rts

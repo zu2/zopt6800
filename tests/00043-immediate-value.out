@@ -25,5 +25,5 @@
 	rts
 
 	decb
-	cmpa	#0
+	tsta
 	rts

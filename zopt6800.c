@@ -1858,11 +1858,30 @@ static int execute(Registers *regs, const Line *line)
   // Update flags written by the instruction.
   regs->clear_flags = (regs->clear_flags & ~writes) | ins->clear;
   regs->set_flags = (regs->set_flags & ~writes) | ins->set;
+  int nz = writes;
+  switch (line->op) {
+  case OP_TAB:
+  case OP_TBA:
+  case OP_TSTA:
+  case OP_TSTB:
+  case OP_STAA:
+  case OP_STAB:
+  case OP_STX:
+  case OP_STS:
+    nz |= ins->read;
+    break;
+  case OP_RTI:
+    nz = 0;
+    break;
+  default:
+    break;
+  }
+  nz &= A | B | X | S;
   if (writes & N) {
-    regs->n_regs = ins->nz;
+    regs->n_regs = nz;
   }
   if (writes & Z) {
-    regs->z_regs = ins->nz;
+    regs->z_regs = nz;
   }
   // Separate changed registers from shared values.
   if (changes & A) {
@@ -3250,25 +3269,33 @@ static bool move_transfer(Program *prog)
 // Instruction shortening
 
 // ANDB #0 -> LDAB #0
-static void and0_to_lda0(Program *prog)
+// CMPB #0 -> TSTB
+static void simplify_immediate_zero(Program *prog)
 {
   for (Line *line = prog->head; line; line = line->next) {
-    if (line->locked || line->unsupported || line->mode != IMMEDIATE) {
-      continue;
-    }
-    if (line->op != OP_ANDA && line->op != OP_ANDB) {
+    if (is_register_barrier(line) || line->mode != IMMEDIATE) {
       continue;
     }
     ByteExpr imm;
-    if (!parse_imm8(line, &imm) || imm.word.base != BASE_NONE || imm.word.value
-        || !strncmp(line->comment, ";@", 2)) {
+    if (!parse_imm8(line, &imm) || imm.word.base != BASE_NONE || imm.word.value) {
       continue;
     }
 
-    if (line->op == OP_ANDA) {
+    switch (line->op) {
+    case OP_ANDA:
       line->op = OP_LDAA;
-    } else {
+      break;
+    case OP_ANDB:
       line->op = OP_LDAB;
+      break;
+    case OP_CMPA:
+    case OP_CMPB:
+      line->op = line->op == OP_CMPA ? OP_TSTA : OP_TSTB;
+      line->mode = INHERENT;
+      line->operand = "";
+      break;
+    default:
+      break;
     }
   }
 }
@@ -3398,7 +3425,7 @@ static void optimize(Program *prog)
   if (default_call) {
     live_at_return = S | default_call->out | default_call->keeps;
   }
-  and0_to_lda0(prog);
+  simplify_immediate_zero(prog);
 
   // Repeat analysis after each transformation.
   for (;;) {
