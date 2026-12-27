@@ -1595,17 +1595,23 @@ static Value location_value(const Registers *regs, Address addr)
 
 // Operand values before execution
 
+static Value expr_value(const Registers *regs, ByteExpr expr)
+{
+  int i = find_byte_expr(regs, expr);
+  if (i >= 0) {
+    return regs->values[i];
+  }
+  Value v = {0};
+  add_byte_expr(&v, expr);
+  return v;
+}
+
 static Value byte_value(const Registers *regs, const Line *line)
 {
-  Value v = {0};
   if (line->mode == IMMEDIATE) {
     ByteExpr imm;
     if (parse_imm8(line, &imm)) {
-      int i = find_byte_expr(regs, imm);
-      if (i >= 0) {
-        return regs->values[i];
-      }
-      add_byte_expr(&v, imm);
+      return expr_value(regs, imm);
     }
   } else {
     Address addr;
@@ -1613,7 +1619,7 @@ static Value byte_value(const Registers *regs, const Line *line)
       return location_value(regs, addr);
     }
   }
-  return v;
+  return (Value){0};
 }
 
 static void word_value(const Registers *regs, const Line *line, Value word[2])
@@ -1621,8 +1627,8 @@ static void word_value(const Registers *regs, const Line *line, Value word[2])
   if (line->mode == IMMEDIATE) {
     WordExpr expr;
     if (parse_imm16(line, &expr)) {
-      add_byte_expr(&word[0], high_byte(expr));
-      add_byte_expr(&word[1], low_byte(expr));
+      word[0] = expr_value(regs, high_byte(expr));
+      word[1] = expr_value(regs, low_byte(expr));
     }
   } else {
     Address addr;
@@ -1633,12 +1639,9 @@ static void word_value(const Registers *regs, const Line *line, Value word[2])
   }
 }
 
-static bool x_matches_location(const Registers *regs, const Line *line)
+static bool word_in_registers(const Value word[2], int high, int low)
 {
-  Address addr;
-  return parse_location(line, &addr)
-      && has_location(value_of(regs, REG_XH), addr)
-      && has_location(value_of(regs, REG_XL), next_byte(addr));
+  return (word[0].regs & high) && (word[1].regs & low);
 }
 
 static bool is_cpx_zero(const Line *line)
@@ -1650,29 +1653,33 @@ static bool is_cpx_zero(const Line *line)
   return parse_imm16(line, &imm) && imm.base == BASE_NONE && imm.value == 0;
 }
 
-// Check the register value only. The caller checks the flags.
-static bool is_reload(const Line *line, const Registers *regs)
+// Register value only, not CCR.
+static bool same_register_value(const Registers *regs, const Line *line)
 {
-  const Value *v;
   switch (line->op) {
   case OP_CLRA:
-    v = value_of(regs, REG_A);
-    return number_of(v->bits) == 0;
+    return number_of(value_of(regs, REG_A)->bits) == 0;
   case OP_CLRB:
-    v = value_of(regs, REG_B);
-    return number_of(v->bits) == 0;
+    return number_of(value_of(regs, REG_B)->bits) == 0;
   case OP_LDAA:
     return byte_value(regs, line).regs & REG_A;
   case OP_LDAB:
     return byte_value(regs, line).regs & REG_B;
   case OP_LDX:
-    if (line->mode == IMMEDIATE) {
-      WordExpr word;
-      return parse_imm16(line, &word)
-          && has_byte_expr(value_of(regs, REG_XH), high_byte(word))
-          && has_byte_expr(value_of(regs, REG_XL), low_byte(word));
+  case OP_LDS: {
+    Value word[2] = {0};
+    word_value(regs, line, word);
+    if (line->op == OP_LDX) {
+      return word_in_registers(word, REG_XH, REG_XL);
     }
-    return x_matches_location(regs, line);
+    return word_in_registers(word, REG_SH, REG_SL);
+  }
+  case OP_TAB:
+  case OP_TBA:
+    return value_of(regs, REG_A) == value_of(regs, REG_B);
+  case OP_TSX:
+  case OP_TXS:
+    return x_is_sp_plus_1(regs);
   default:
     return false;
   }
@@ -2491,21 +2498,15 @@ static void update_compare(Registers *regs, const Line *line, int changes)
 
 static int execute(Registers *regs, const Line *line)
 {
-  if ((line->op == OP_TSX || line->op == OP_TXS) && x_is_sp_plus_1(regs)) {
-    return 0;
-  }
-
   const Registers before = *regs;
   const Instruction *ins = &instructions[line->op];
-  // LDAB foo with B == [foo] writes B, N, Z, V. Only N, Z, V may change.
   int writes = ins->write;
   int changes = writes;
-  if (is_reload(line, &before)) {
-    changes &= ~(A | B | X);
-  }
-  if ((line->op == OP_TAB || line->op == OP_TBA)
-      && value_of(regs, REG_A) == value_of(regs, REG_B)) {
-    changes &= ~(A | B);
+  if (same_register_value(&before, line)) {
+    changes &= ~(A | B | X | S);
+    if (!changes) {
+      return 0;
+    }
   }
   if (same_compare(&before, line)) {
     changes &= ~before.cmp_flags;
@@ -2594,23 +2595,6 @@ static int execute(Registers *regs, const Line *line)
     record_sp_step(regs, &before, REG_XH, REG_XL, false);
     record_x_sp_offset(regs, 1);
     break;
-  case OP_LDS: {
-    Value word[2] = {0};
-    word_value(&before, line, word);
-    record_word(regs, REG_SH, REG_SL, line);
-    record_bits(mutable_value(regs, REG_SH), word[0].bits);
-    record_bits(mutable_value(regs, REG_SL), word[1].bits);
-
-    invalidate_sp(regs);
-    // LDS may discard the stack frame.
-    for (int i = 0; i < MAX_VALUES; i++) {
-      invalidate_indexed(&regs->values[i]);
-    }
-    if (x_matches_location(&before, line)) {
-      record_x_sp_offset(regs, 0);
-    }
-    break;
-  }
   case OP_ADCA:
   case OP_SBCA:
     record_word_arithmetic(regs, line);
@@ -2666,16 +2650,32 @@ static int execute(Registers *regs, const Line *line)
     record_byte(regs, REG_B, line);
     break;
   case OP_LDX:
-    if (line->mode != INDEXED) {
-      record_word(regs, REG_XH, REG_XL, line);
-    } else {
-      // Indexed locations refer to old X.
-      Value word[2] = {0};
-      word_value(&before, line, word);
-      record_bits(mutable_value(regs, REG_XH), word[0].bits);
-      record_bits(mutable_value(regs, REG_XL), word[1].bits);
+  case OP_LDS: {
+    int high = (writes & X) ? REG_XH : REG_SH;
+    int low = (writes & X) ? REG_XL : REG_SL;
+
+    Value word[2] = {0};
+    word_value(&before, line, word);
+    // Indexed locations refer to old X.
+    if (line->mode != INDEXED || !(changes & X)) {
+      record_word(regs, high, low, line);
+    }
+    record_bits(mutable_value(regs, high), word[0].bits);
+    record_bits(mutable_value(regs, low), word[1].bits);
+
+    if (changes & S) {
+      invalidate_sp(regs);
+      // LDS may discard stack frame.
+      for (int i = 0; i < MAX_VALUES; i++) {
+        invalidate_indexed(&regs->values[i]);
+      }
+    }
+    if ((writes & S) && line->mode != IMMEDIATE
+        && word_in_registers(word, REG_XH, REG_XL)) {
+      record_x_sp_offset(regs, 0);
     }
     break;
+  }
   default:
     break;
   }
@@ -3827,6 +3827,7 @@ static bool is_redundant_instruction(const Line *line)
   case OP_LDAA:
   case OP_LDAB:
   case OP_LDX:
+  case OP_LDS:
   case OP_CLRA:
   case OP_CLRB:
   case OP_TSX:
