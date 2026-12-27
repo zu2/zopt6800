@@ -4,6 +4,7 @@
 	; check
 	; comment
 	tpa
+	psha
 
 	tpa
 L1:
@@ -11,6 +12,7 @@ L1:
 	.byte	0
 	cpx	#0
 	tpa
+	psha
 	ldx	ptr
 	cpx	0
 	inx

@@ -5,6 +5,7 @@ L1:
 	bne L1
 L2:
 	tsx
+	inc 0,x
 	ldx _p
 	bne L2
 L3:

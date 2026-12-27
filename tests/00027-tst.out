@@ -11,6 +11,7 @@ L1:
 	clrb
 L2:
 	lsra
+	psha
 	stab	value
 	tstb
 	bne	L3

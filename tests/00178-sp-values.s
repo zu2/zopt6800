@@ -3,10 +3,12 @@
 	tsx
 	cpx #$1300
 	jne fail
+	stx saved
 	ins
 	tsx
 	cpx #$1301
 	jne fail
+	stx saved
 	des
 	tsx
 	cpx #$1300

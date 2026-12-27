@@ -1,4 +1,5 @@
 	ldx	@bp
+	stx	@bp
 	lds	@bp
 	ins
 	tsx
@@ -6,6 +7,7 @@
 	rts
 
 	ldx	@bp
+	stx	saved
 	stab	@bp+1
 	lds	@bp
 	tsx

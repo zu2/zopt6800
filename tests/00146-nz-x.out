@@ -64,6 +64,7 @@ L6:
 	stab	ptr+1
 	ldaa	ptr
 	ldx	ptr
+	stx	saved
 	tsx
 	beq	L7
 	staa	result

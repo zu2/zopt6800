@@ -8,6 +8,7 @@
         ; comment
         cpx #0
         tpa
+        psha
         ldx ptr
 
         cpx #0
@@ -18,6 +19,7 @@ L1:     cpx #0
         .byte 0
         cpx #0
         tpa
+        psha
         ldx ptr
         cpx #1
         ldx ptr

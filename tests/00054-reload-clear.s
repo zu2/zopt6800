@@ -32,6 +32,7 @@ L1:
 	beq L2
 	inca
 L2:
+	psha
 	clra
 	rts
 

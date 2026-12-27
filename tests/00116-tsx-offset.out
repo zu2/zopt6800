@@ -4,27 +4,29 @@
 	ins
 	stab	2,x
 	ldx	3,x
+	stx	saved
 	tsx
 	pshb
 	ldx	0,x
+	stx	saved
 	tsx
 	ins
 	ldx	255,x
-	tsx
+	stx	saved
 	ins
 	tsx
 	ldaa	0,x
 	ldx	255,x
-	tsx
+	stx	saved
 	psha
 	tsx
 	ldx	0,x
-	tsx
+	stx	saved
 	ins
 	tsx
 	stx	0,x
 	ldx	1,x
-	tsx
+	stx	saved
 	ins
 	tsx
 	ldab	0,x

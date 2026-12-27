@@ -1,8 +1,10 @@
 	; LDS, TSX, INS, DES.
 	lds	#$12ff
 	tsx
+	stx	saved
 	ins
 	tsx
+	stx	saved
 	des
 	tsx
 	cpx	#$1300

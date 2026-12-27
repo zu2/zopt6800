@@ -16,6 +16,7 @@
 	.code
 	stab 0,x
 	incb
+	stab 3,x
 	ldab 0,x
 	stab 1,x
 	rts
@@ -23,6 +24,7 @@
 	.code
 	stab 0,x
 	incb
+	stab 3,x
 	cpx 1,x
 	ldab 0,x
 	stab 2,x

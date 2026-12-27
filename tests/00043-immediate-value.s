@@ -1,5 +1,6 @@
 	ldab #<symbol
 	adda #1+0
+	psha
 	subb #>256+1
 	addb #257
 	ldaa #<65536

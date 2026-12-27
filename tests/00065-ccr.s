@@ -1,6 +1,7 @@
 	ldaa #128
 	staa buf
 	lsrb
+	pshb
 	ldaa #128
 	bmi L1
 	inca

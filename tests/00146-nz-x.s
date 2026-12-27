@@ -67,6 +67,7 @@ L6:	rts
 	stab ptr+1
 	ldaa ptr
 	ldx ptr
+	stx saved
 	tsx
 	clc
 	tsta

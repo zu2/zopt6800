@@ -22,6 +22,8 @@ dead:
 	suba	#3
 	suba	#5
 	andb	#6
+	psha
+	pshb
 	bra	dead
 entry:
 	subb	#7

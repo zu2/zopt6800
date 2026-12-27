@@ -1,6 +1,7 @@
 	ldaa	#128
 	staa	buf
 	lsrb
+	pshb
 	clrb
 	stab	buf
 	clr	tmp

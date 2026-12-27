@@ -9,6 +9,7 @@ L1:     adca #0
         jeq L2
         clrb
 L2:     lsra
+        psha
         stab value
         tstb
         bne L3

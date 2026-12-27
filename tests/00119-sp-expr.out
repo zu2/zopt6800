@@ -3,7 +3,6 @@
 	ldaa	@tmp
 	ldab	@tmp+1
 	psha
-	ldx	_ptr
 	subb	#1
 	sbca	#0
 	staa	@tmp

@@ -1,4 +1,5 @@
 	tsx
+	stx saved
 	bcs	L1
 	bmi	L2
 	inc	1000
@@ -45,6 +46,7 @@
 	psha
 L1:
 	tsx
+	stx saved
 	psha
 	nop
 L2:

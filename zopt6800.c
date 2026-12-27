@@ -170,7 +170,7 @@ struct Line {
   int live;  // Registers and flags live after execution
 
   // Redundant instruction removal
-  int dirty;  // Flags that may differ on entry after removing candidates
+  int dirty;  // Registers and flags that may differ on entry
   bool remove;
 
   // Consecutive labels
@@ -3816,7 +3816,7 @@ static bool is_redundant_instruction(const Line *line)
   if (ins->flow != NORMAL || !ins->write || (ins->write & (MEM | I))) {
     return false;
   }
-  if ((line->changes & ~CCR) || (line->changes & line->live)) {
+  if (line->changes & (S | line->live)) {
     return false;
   }
 
@@ -3826,11 +3826,11 @@ static bool is_redundant_instruction(const Line *line)
       || parse_location(line, &addr);
 }
 
-// Track flags affected by deletion until overwritten.
+// Track changes caused by deletion until overwritten.
 static void mark_dirty(Line *line, int dirty)
 {
   while (line && dirty) {
-    // Propagate each flag only once per instruction.
+    // Propagate each register or flag once per instruction.
     dirty &= ~line->dirty;
     if (!dirty || is_register_barrier(line)) {
       return;
@@ -3839,7 +3839,7 @@ static void mark_dirty(Line *line, int dirty)
 
     switch (instructions[line->op].flow) {
     case NORMAL:
-      // A deleted instruction cannot overwrite dirty flags.
+      // A deleted instruction cannot overwrite dirty values.
       if (!line->remove) {
         dirty &= ~instructions[line->op].write;
       }
@@ -3866,11 +3866,22 @@ static void mark_dirty(Line *line, int dirty)
 // CMPB #3 / TSTB / TSTB / BEQ L1: either TSTB can be removed, but not both.
 static bool remove_redundant_instructions(Program *prog)
 {
-  // Fix the candidate set before propagating dirty flags.
-  Line *first = NULL;
+  // Prefer instructions that leave registers unchanged.
+  bool prefer_unchanged = false;
   for (Line *line = prog->head; line; line = line->next) {
     line->dirty = 0;
     line->remove = is_redundant_instruction(line);
+    if (line->remove && !(line->changes & ~CCR)) {
+      prefer_unchanged = true;
+    }
+  }
+
+  // Fix the candidate set before propagating changes.
+  Line *first = NULL;
+  for (Line *line = prog->head; line; line = line->next) {
+    if (prefer_unchanged && (line->changes & ~CCR)) {
+      line->remove = false;
+    }
     if (line->remove && !first) {
       first = line;
     }
@@ -3886,7 +3897,7 @@ static bool remove_redundant_instructions(Program *prog)
     }
   }
 
-  // Keep candidates that restore a live dirty flag.
+  // Keep candidates that restore live values.
   bool changed = false;
   Line *next;
   for (Line *line = first; line; line = next) {
@@ -3902,38 +3913,6 @@ static bool remove_redundant_instructions(Program *prog)
     remove_instruction(prog, first);
   }
   return true;
-}
-
-// Dead writes
-// LDAB foo / LDAB bar -> LDAB bar
-
-static bool remove_dead_writes(Program *prog)
-{
-  bool changed = false;
-  Line *prev;
-  for (Line *line = prog->tail; line; line = prev) {
-    prev = line->prev;
-    if (line->locked || line->unsupported || !strncmp(line->comment, ";@", 2)) {
-      continue;
-    }
-    switch (line->op) {
-    case OP_LDAA:
-    case OP_LDAB:
-    case OP_CLRA:
-    case OP_CLRB:
-    case OP_TAB:
-    case OP_TBA:
-      break;
-    default:
-      continue;
-    }
-
-    if (!(line->live & instructions[line->op].write)) {
-      remove_instruction(prog, line);
-      changed = true;
-    }
-  }
-  return changed;
 }
 
 // TSX
@@ -4392,23 +4371,20 @@ static void optimize(Program *prog)
       }
     }
 
-    if (remove_redundant_instructions(prog)) {
-      continue;
-    }
-
+    // Preserve transfer and indexed-addressing patterns until rewritten.
     if (remove_stack_transfer(prog)) {
       continue;
     }
     if (move_transfer(prog)) {
       continue;
     }
-    if (remove_dead_writes(prog)) {
+    if (remove_tsx(prog)) {
+      continue;
+    }
+    if (remove_redundant_instructions(prog)) {
       continue;
     }
     if (shorten_instructions(prog)) {
-      continue;
-    }
-    if (remove_tsx(prog)) {
       continue;
     }
     break;

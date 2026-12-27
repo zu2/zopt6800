@@ -37,7 +37,8 @@ L3:	clra
 	tstb
 	beq L4
 	inca
-L4:	clra
+L4:	psha
+	clra
 	rts
 
 	stab buf
@@ -45,7 +46,8 @@ L4:	clra
 	tstb
 	beq L5
 	inca
-L5:	clra
+L5:	psha
+	clra
 	rts
 
 	ldaa #1

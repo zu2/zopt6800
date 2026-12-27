@@ -36,6 +36,7 @@
 	ldx #foo
 	stx buf
 	ldx #bar
+	stx buf+2
 	ldx buf
 	cpx #foo
 	jne fail

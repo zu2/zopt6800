@@ -1,4 +1,5 @@
 	ldx _p
+	stx saved
 L1:
 	tsx
 	ldx 2,x

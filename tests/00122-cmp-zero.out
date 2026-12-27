@@ -36,6 +36,7 @@ L3:
 	beq	L4
 	inca
 L4:
+	psha
 	clra
 	rts
 
@@ -43,6 +44,7 @@ L4:
 	beq	L5
 	inca
 L5:
+	psha
 	clra
 	rts
 

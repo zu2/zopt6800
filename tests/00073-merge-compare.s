@@ -31,6 +31,8 @@ dead:
 	bita #6
 	jeq dead
 	andb #6
+	psha
+	pshb
 	cmpb #7
 	bne dead
 entry:
