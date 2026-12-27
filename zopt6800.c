@@ -2162,9 +2162,8 @@ static AluResult compare_byte(const Value *lhs, const Value *rhs)
   return sub8(lhs->bits, rhs->bits, 0);
 }
 
-static AluResult cpx_alu(const Registers *regs, const Line *line)
+static void cpx_operand(const Registers *regs, const Line *line, Value rhs[2])
 {
-  Value rhs[2] = {0};
   if (line->mode == IMMEDIATE) {
     WordExpr word;
     if (parse_imm16(line, &word)) {
@@ -2184,6 +2183,12 @@ static AluResult cpx_alu(const Registers *regs, const Line *line)
       }
     }
   }
+}
+
+static AluResult cpx_alu(const Registers *regs, const Line *line)
+{
+  Value rhs[2] = {0};
+  cpx_operand(regs, line, rhs);
 
   // MC6800: N/V from XH - operand high, Z from both bytes.
   AluResult h = compare_byte(value_of(regs, REG_XH), &rhs[0]);
@@ -2572,6 +2577,168 @@ static void record_bit_test(Registers *regs, const Line *cmp)
   regs->set_flags |= r.set & NZV;
 }
 
+// Restrict a <= b (strict: a < b).
+static bool restrict_le(Bits *a, Bits *b, int strict)
+{
+  int lo = a->set;
+  int hi = 255 & ~b->clear;
+  if (lo + strict > hi) {
+    return false;
+  }
+  for (int bit = 1; bit <= 128; bit <<= 1) {
+    if ((lo | bit) + strict > hi) {
+      a->clear |= bit;
+    }
+    if (lo + strict > (hi & ~bit)) {
+      b->set |= bit;
+    }
+  }
+  return true;
+}
+
+static Bits flip_sign(Bits a)
+{
+  return (Bits){(a.clear & 127) | (a.set & 128),
+                (a.set & 127) | (a.clear & 128)};
+}
+
+static bool restrict_order(Bits *a, Bits *b, Opcode op)
+{
+  bool sign = op == OP_BLT || op == OP_BLE
+           || op == OP_BGE || op == OP_BGT;
+  if (sign) {
+    *a = flip_sign(*a);
+    *b = flip_sign(*b);
+  }
+
+  bool ok;
+  switch (op) {
+  case OP_BCS:
+  case OP_BLT:
+    ok = restrict_le(a, b, 1);
+    break;
+  case OP_BLS:
+  case OP_BLE:
+    ok = restrict_le(a, b, 0);
+    break;
+  case OP_BCC:
+  case OP_BGE:
+    ok = restrict_le(b, a, 0);
+    break;
+  case OP_BHI:
+  case OP_BGT:
+    ok = restrict_le(b, a, 1);
+    break;
+  default:
+    return true;
+  }
+
+  if (sign) {
+    *a = flip_sign(*a);
+    *b = flip_sign(*b);
+  }
+  return ok;
+}
+
+static bool record_order(Registers *regs, int reg, Value rhs, Opcode op)
+{
+  Bits a = value_of(regs, reg)->bits;
+  Bits b = rhs.bits;
+  if ((a.clear & a.set) || (b.clear & b.set)
+      || !restrict_order(&a, &b, op)) {
+    return false;
+  }
+
+  record_bits(regs, reg, a);
+  for (int r = REG_A; r <= REG_XL; r <<= 1) {
+    if (rhs.regs & r) {
+      record_bits(regs, r, b);
+      break;
+    }
+  }
+  return true;
+}
+
+static bool record_compare(Registers *regs, Opcode op, const Line *cmp)
+{
+  if (!cmp || is_register_barrier(cmp)) {
+    return true;
+  }
+  op = to_short_branch(op);
+  // BLT/BGE may already have been simplified to a single flag.
+  if (op == OP_BMI || op == OP_BPL) {
+    if (!((regs->clear_flags | regs->set_flags) & V)) {
+      return true;
+    }
+    op = op == OP_BMI ? OP_BLT : OP_BGE;
+    if (regs->set_flags & V) {
+      op = invert_branch(op);
+    }
+  } else if (op == OP_BVS || op == OP_BVC) {
+    if (!((regs->clear_flags | regs->set_flags) & N)) {
+      return true;
+    }
+    op = op == OP_BVS ? OP_BLT : OP_BGE;
+    if (regs->set_flags & N) {
+      op = invert_branch(op);
+    }
+  }
+  switch (op) {
+  case OP_BCS:
+  case OP_BCC:
+  case OP_BLS:
+  case OP_BHI:
+  case OP_BLT:
+  case OP_BGE:
+  case OP_BLE:
+  case OP_BGT:
+    break;
+  default:
+    return true;
+  }
+
+  bool ok;
+  switch (cmp->op) {
+  case OP_CMPA:
+  case OP_CMPB:
+    ok = record_order(regs, cmp->op == OP_CMPA ? REG_A : REG_B,
+                      byte_value(regs, cmp), op);
+    break;
+  case OP_CBA:
+    ok = record_order(regs, REG_A, *value_of(regs, REG_B), op);
+    break;
+  case OP_CPX: {
+    // CPX leaves C unchanged; N/V compare only the high byte.
+    if (op != OP_BLT && op != OP_BGE && op != OP_BLE && op != OP_BGT) {
+      return true;
+    }
+    Value rhs[2] = {0};
+    cpx_operand(regs, cmp, rhs);
+    AluResult low = compare_byte(value_of(regs, REG_XL), &rhs[1]);
+    if (op == OP_BGT && !(low.set & Z)) {
+      op = OP_BGE;
+    } else if (op == OP_BLE && ((low.clear | regs->clear_flags) & Z)) {
+      op = OP_BLT;
+    }
+    ok = record_order(regs, REG_XH, rhs[0], op);
+    break;
+  }
+  default:
+    return true;
+  }
+  if (!ok) {
+    return false;
+  }
+
+  AluResult r = cmp->op == OP_CPX
+      ? cpx_alu(regs, cmp)
+      : accumulator_alu(regs, cmp);
+  int mask = instructions[cmp->op].write & CCR;
+  regs->clear_flags |= r.clear & mask;
+  regs->set_flags |= r.set & mask;
+  return true;
+}
+
 static bool record_branch(Registers *regs, Opcode op, const Line *cmp)
 {
   int read = instructions[op].read;
@@ -2606,6 +2773,9 @@ static bool record_branch(Registers *regs, Opcode op, const Line *cmp)
   }
   // BIT reads A/B without changing them.
   record_bit_test(regs, cmp);
+  if (!record_compare(regs, op, cmp)) {
+    return false;
+  }
   for (int i = 0; i < MAX_VALUES; i++) {
     const Value *v = &regs->values[i];
     if (v->regs && (v->bits.clear & v->bits.set)) {

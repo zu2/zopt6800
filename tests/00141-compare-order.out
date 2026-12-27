@@ -1,0 +1,93 @@
+	; Unsigned A < 64, fallthrough.
+	cmpa	#64
+	bcc	L1
+	ldab	other
+	bita	#192
+	rts
+L1:
+	rts
+
+	; Unsigned B >= 192, taken.
+	cmpb	#192
+	bcc	L2
+	rts
+L2:
+	ldaa	other
+	bitb	#128
+	bitb	#64
+	rts
+
+	; Unsigned A <= 63.
+	cmpa	#63
+	bhi	L3
+	ldab	other
+	bita	#192
+	rts
+L3:
+	rts
+
+	; Unsigned A > 191.
+	cmpa	#191
+	bls	L4
+	ldab	other
+	bita	#128
+	bita	#64
+	rts
+L4:
+	rts
+
+	; Signed A >= 64.
+	cmpa	#64
+	blt	L5
+	ldab	other
+	bita	#128
+	bita	#64
+	rts
+L5:
+	rts
+
+	; Signed B < -64.
+	cmpb	#192
+	bge	L6
+	ldaa	other
+	bitb	#128
+	bitb	#64
+	rts
+L6:
+	rts
+
+	; Signed A > 63.
+	cmpa	#63
+	ble	L7
+	ldab	other
+	bita	#128
+	bita	#64
+	rts
+L7:
+	rts
+
+	; Signed B <= -65.
+	cmpb	#191
+	bgt	L8
+	ldaa	other
+	bitb	#128
+	bitb	#64
+	rts
+L8:
+	rts
+
+	; Equality boundary is included in <=.
+	anda	#63
+	cmpa	#63
+	bhi	fail
+	ldab	other
+	cmpa	#63
+	jeq	unknown
+	rts
+
+fail:
+	staa	error
+	rts
+unknown:
+	stab	result
+	rts
