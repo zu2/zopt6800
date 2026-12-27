@@ -1,0 +1,143 @@
+	ldaa	#128
+	staa	buf
+	rts
+
+	sec
+	ldab	#0
+	stab	buf
+	rts
+
+	ldaa	#1
+	tap
+	tsta
+	stab	buf
+	rts
+
+	ldaa	#128
+	tap
+	tab
+	stab	buf
+	rts
+
+	clrb
+	tap
+	tba
+	staa	buf
+	rts
+
+	clra
+	tap
+	staa	buf
+	stab	buf
+	rts
+
+	ldx	#$8000
+	stx	buf
+	rts
+
+	ldx	#$ffff
+	sec
+	sev
+	inx
+	stx	buf
+	rts
+
+	ldx	#0
+	dex
+	stx	buf
+	rts
+
+	ldx	#$100
+	tsta
+	stx	buf
+	rts
+
+	ldaa	#127
+	inca
+	staa	buf
+	rts
+
+	ldab	#128
+	decb
+	stab	buf
+	rts
+
+	ldaa	#255
+	inca
+	staa	buf
+	rts
+
+	ldab	#1
+	decb
+	stab	buf
+	rts
+
+	bcs	L15
+	ldaa	#1
+	bra	L16
+L15:
+	ldaa	#2
+L16:
+	staa	buf
+	rts
+
+	bcs	L18
+	ldaa	#0
+	bra	L19
+L18:
+	ldaa	#1
+L19:
+	beq	L20
+	staa	buf
+L20:
+	rts
+
+	ldab	#1
+	cmpb	#2
+	beq	L21
+	stab	buf
+L21:
+	rts
+
+	ldaa	#1
+	bita	#2
+	beq	L22
+	staa	buf
+L22:
+	rts
+
+	ldx	#symbol
+	beq	L23
+	stx	buf
+L23:
+	rts
+
+	ldaa	#128
+	rts
+
+	ldx	#$8000
+	tsta
+	stx	buf
+	stab	buf
+	rts
+
+	ldx	#1
+	cpx	#1
+	bne	L26
+	stx	buf
+L26:
+	rts
+
+	ldaa	#127
+	ldab	#255
+	addb	#1
+	adca	#0
+	staa	buf
+	rts
+
+	ldaa	#1
+	clrb
+	subb	#1
+	sbca	#0
+	stab	buf
+	rts

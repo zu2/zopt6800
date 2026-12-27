@@ -33,9 +33,7 @@
 	staa	a
 	jsr	func
 	ldaa	#6
-	beq	L2
 	inca
-L2:
 	ldab	#6
 	rts
 

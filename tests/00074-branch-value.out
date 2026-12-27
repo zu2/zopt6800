@@ -44,8 +44,6 @@ L7:
 
 	cmpb	#10
 	jne	L8
-	ldab	#10
-	jeq	L8
 	stab	result
 L8:
 	rts

@@ -1,10 +1,6 @@
 	ldaa	#128
 	staa	buf
 	lsrb
-	ldaa	#128
-	bmi	L1
-	inca
-L1:
 	clrb
 	stab	buf
 	clr	tmp

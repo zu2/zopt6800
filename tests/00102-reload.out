@@ -13,8 +13,5 @@
 
 	ldaa	#10
 	cmpa	#20
-	ldaa	#10
-	beq	L1
 	staa	result
-L1:
 	rts

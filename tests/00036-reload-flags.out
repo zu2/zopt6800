@@ -1,10 +1,6 @@
 	ldaa	#10
 	psha
-	ldab	value
-	ldaa	#10
-	beq	L1
 	clrb
-L1:
 	clra
 
 	.code

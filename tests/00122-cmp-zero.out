@@ -52,7 +52,5 @@ L5:
 
 	ldaa	#1
 	tsta
-	beq	L6
 	incb
-L6:
 	rts

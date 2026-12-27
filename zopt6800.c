@@ -1852,37 +1852,6 @@ static int execute(Registers *regs, const Line *line)
     changes &= ~(A | B);
   }
 
-  // Discard N/Z associations with changed registers.
-  regs->n_regs &= ~changes;
-  regs->z_regs &= ~changes;
-  // Update flags written by the instruction.
-  regs->clear_flags = (regs->clear_flags & ~writes) | ins->clear;
-  regs->set_flags = (regs->set_flags & ~writes) | ins->set;
-  int nz = writes;
-  switch (line->op) {
-  case OP_TAB:
-  case OP_TBA:
-  case OP_TSTA:
-  case OP_TSTB:
-  case OP_STAA:
-  case OP_STAB:
-  case OP_STX:
-  case OP_STS:
-    nz |= ins->read;
-    break;
-  case OP_RTI:
-    nz = 0;
-    break;
-  default:
-    break;
-  }
-  nz &= A | B | X | S;
-  if (writes & N) {
-    regs->n_regs = nz;
-  }
-  if (writes & Z) {
-    regs->z_regs = nz;
-  }
   // Separate changed registers from shared values.
   if (changes & A) {
     new_value(regs, REG_A);
@@ -1920,15 +1889,11 @@ static int execute(Registers *regs, const Line *line)
     store_memory(regs, line, &before);
   }
 
+  int clear = ins->clear;
+  int set = ins->set;
+
   // Record instruction results.
   switch (line->op) {
-  case OP_CPX:
-    if (is_cpx_zero(line)) {
-      regs->n_regs = X;
-      regs->z_regs = X;
-      regs->clear_flags |= V;
-    }
-    break;
   case OP_TAB:
     if (changes & B) {
       copy_register(regs, REG_B, REG_A);
@@ -1991,6 +1956,11 @@ static int execute(Registers *regs, const Line *line)
     if (old->value_known) {
       int delta = (line->op == OP_INCA || line->op == OP_INCB) ? 1 : -1;
       record_number(regs, reg, old->value + delta);
+      if (old->value == (delta == 1 ? 127 : 128)) {
+        set |= V;
+      } else {
+        clear |= V;
+      }
     }
     break;
   }
@@ -2009,6 +1979,62 @@ static int execute(Registers *regs, const Line *line)
   default:
     break;
   }
+
+  // Registers matching N/Z.
+  int nz = writes;
+  switch (line->op) {
+  case OP_TAB:
+  case OP_TBA:
+  case OP_TSTA:
+  case OP_TSTB:
+  case OP_STAA:
+  case OP_STAB:
+  case OP_STX:
+  case OP_STS:
+    nz |= ins->read;
+    break;
+  case OP_CPX:
+    if (is_cpx_zero(line)) {
+      nz = X;
+      clear |= V;
+    }
+    break;
+  case OP_RTI:
+    nz = 0;
+    break;
+  default:
+    break;
+  }
+  nz &= A | B | X | S;
+  regs->n_regs = (writes & N) ? nz : before.n_regs & ~changes;
+  regs->z_regs = (writes & Z) ? nz : before.z_regs & ~changes;
+
+  // N/Z from known register values.
+  int value = -1;
+  int sign = 0x80;
+  if (nz & (A | B)) {
+    const Value *v = value_of(regs, (nz & A) ? REG_A : REG_B);
+    if (v->value_known) {
+      value = v->value;
+    }
+  } else if (nz & X) {
+    WordExpr word;
+    if (get_word_expr(value_of(regs, REG_XH),
+                      value_of(regs, REG_XL), &word)
+        && word.base == BASE_NONE) {
+      value = word.value;
+      sign = 0x8000;
+    }
+  }
+  if (value >= 0) {
+    int flags = ((value & sign) ? N : 0) | ((value == 0) ? Z : 0);
+    int mask = writes & (N | Z) & ~(clear | set);
+    clear |= ~flags & mask;
+    set |= flags & mask;
+  }
+
+  regs->clear_flags = (before.clear_flags & ~writes) | clear;
+  regs->set_flags = (before.set_flags & ~writes) | set;
 
   // Exclude flags known to be unchanged.
   changes &= ~(before.clear_flags & regs->clear_flags);

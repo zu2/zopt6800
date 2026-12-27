@@ -1,8 +1,6 @@
 	ldab	value
 	ldaa	#11
-	beq	L1
 	staa	result
-L1:
 	rts
 
 	ldab	#3
