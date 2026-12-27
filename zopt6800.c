@@ -1833,6 +1833,173 @@ static void record_x_sp_offset(Registers *regs, int offset)
   }
 }
 
+typedef struct {
+  int value;  // -1 if unknown
+  int flags;
+} AluResult;
+
+static AluResult add8(int a, int b, int carry)
+{
+  int sum = a + b + carry;
+  uint8_t r = sum;
+  int flags = 0;
+  if ((a & 15) + (b & 15) + carry > 15) {
+    flags |= H;
+  }
+  if (~(a ^ b) & (a ^ r) & 0x80) {
+    flags |= V;
+  }
+  if (sum > 255) {
+    flags |= C;
+  }
+  return (AluResult){r, flags};
+}
+
+static AluResult sub8(int a, int b, int borrow)
+{
+  uint8_t r = a - b - borrow;
+  int flags = 0;
+  if ((a ^ b) & (a ^ r) & 0x80) {
+    flags |= V;
+  }
+  if (a < b + borrow) {
+    flags |= C;
+  }
+  return (AluResult){r, flags};
+}
+
+static AluResult accumulator_alu(const Registers *regs, const Line *line)
+{
+  const Instruction *ins = &instructions[line->op];
+  AluResult unknown = {.value = -1};
+  int read = ins->read & (A | B);
+  if (!read || (ins->write & MEM)) {
+    return unknown;
+  }
+  const Value *lhs = value_of(regs, (read & A) ? REG_A : REG_B);
+  if (!lhs->value_known) {
+    return unknown;
+  }
+  int a = lhs->value;
+  int carry = 0;
+  if (ins->read & C) {
+    if (!((regs->clear_flags | regs->set_flags) & C)) {
+      return unknown;
+    }
+    carry = !!(regs->set_flags & C);
+  }
+
+  switch (line->op) {
+  case OP_INCA:
+  case OP_INCB:
+    return add8(a, 1, 0);
+  case OP_DECA:
+  case OP_DECB:
+    return sub8(a, 1, 0);
+  case OP_NEGA:
+  case OP_NEGB:
+    return sub8(0, a, 0);
+  case OP_COMA:
+  case OP_COMB:
+    return (AluResult){.value = a ^ 255};
+  case OP_ASLA:
+  case OP_ASLB:
+  case OP_ROLA:
+  case OP_ROLB:
+    return add8(a, a, carry);
+  case OP_LSRA:
+  case OP_LSRB:
+  case OP_ASRA:
+  case OP_ASRB:
+  case OP_RORA:
+  case OP_RORB: {
+    int r = a >> 1;
+    if (line->op == OP_ASRA || line->op == OP_ASRB) {
+      r |= a & 0x80;
+    } else {
+      r |= carry << 7;
+    }
+    int flags = (a & 1) ? C : 0;
+    if (!!(r & 0x80) != !!(a & 1)) {
+      flags |= V;
+    }
+    return (AluResult){r, flags};
+  }
+  default:
+    break;
+  }
+
+  if (line->mode == INHERENT && read != (A | B)) {
+    return unknown;
+  }
+  Value rhs = read == (A | B) ? *value_of(regs, REG_B) : byte_value(regs, line);
+  if (!rhs.value_known) {
+    return unknown;
+  }
+  int b = rhs.value;
+  switch (line->op) {
+  case OP_ADDA:
+  case OP_ADDB:
+  case OP_ADCA:
+  case OP_ADCB:
+  case OP_ABA:
+    return add8(a, b, carry);
+  case OP_SUBA:
+  case OP_SUBB:
+  case OP_CMPA:
+  case OP_CMPB:
+  case OP_SBCA:
+  case OP_SBCB:
+  case OP_SBA:
+  case OP_CBA:
+    return sub8(a, b, carry);
+  case OP_ANDA:
+  case OP_ANDB:
+  case OP_BITA:
+  case OP_BITB:
+    return (AluResult){.value = a & b};
+  case OP_ORAA:
+  case OP_ORAB:
+    return (AluResult){.value = a | b};
+  case OP_EORA:
+  case OP_EORB:
+    return (AluResult){.value = a ^ b};
+  default:
+    return unknown;
+  }
+}
+
+static bool word_value(const Registers *regs, const Line *line, WordExpr *word)
+{
+  if (line->mode == IMMEDIATE) {
+    return parse_imm16(line, word);
+  }
+  Address addr;
+  if (!parse_location(line, &addr)) {
+    return false;
+  }
+  int h = find_location(regs, addr);
+  int l = find_location(regs, next_byte(addr));
+  return h >= 0 && l >= 0
+      && get_word_expr(&regs->values[h], &regs->values[l], word);
+}
+
+static bool cpx_flags(const Registers *regs, const Line *line, int *flags)
+{
+  WordExpr lhs, rhs;
+  if (!get_word_expr(value_of(regs, REG_XH), value_of(regs, REG_XL), &lhs)
+      || lhs.base != BASE_NONE
+      || !word_value(regs, line, &rhs) || rhs.base != BASE_NONE) {
+    return false;
+  }
+
+  // MC6800: N/V from XH - operand high, Z from both bytes.
+  AluResult high = sub8(lhs.value >> 8, rhs.value >> 8, 0);
+  *flags = (high.flags & V) | ((high.value & 0x80) ? N : 0)
+         | ((lhs.value == rhs.value) ? Z : 0);
+  return true;
+}
+
 static int execute(Registers *regs, const Line *line)
 {
   if ((line->op == OP_TSX || line->op == OP_TXS) && x_is_sp_plus_1(regs)) {
@@ -1947,23 +2114,6 @@ static int execute(Registers *regs, const Line *line)
   case OP_CLRB:
     record_number(regs, REG_B, 0);
     break;
-  case OP_INCA:
-  case OP_DECA:
-  case OP_INCB:
-  case OP_DECB: {
-    int reg = (line->op == OP_INCA || line->op == OP_DECA) ? REG_A : REG_B;
-    const Value *old = value_of(&before, reg);
-    if (old->value_known) {
-      int delta = (line->op == OP_INCA || line->op == OP_INCB) ? 1 : -1;
-      record_number(regs, reg, old->value + delta);
-      if (old->value == (delta == 1 ? 127 : 128)) {
-        set |= V;
-      } else {
-        clear |= V;
-      }
-    }
-    break;
-  }
   case OP_LDAA:
     record_byte(regs, REG_A, line);
     break;
@@ -1978,6 +2128,26 @@ static int execute(Registers *regs, const Line *line)
     break;
   default:
     break;
+  }
+
+  AluResult alu = accumulator_alu(&before, line);
+  if (alu.value >= 0) {
+    if (writes & A) {
+      record_number(regs, REG_A, alu.value);
+    }
+    if (writes & B) {
+      record_number(regs, REG_B, alu.value);
+    }
+    int mask = writes & (H | V | C) & ~(clear | set);
+    clear |= ~alu.flags & mask;
+    set |= alu.flags & mask;
+  }
+
+  int flags;
+  if (line->op == OP_CPX && cpx_flags(&before, line, &flags)) {
+    int mask = writes & CCR;
+    clear |= ~flags & mask;
+    set |= flags & mask;
   }
 
   // Registers matching N/Z.
@@ -2009,15 +2179,15 @@ static int execute(Registers *regs, const Line *line)
   regs->n_regs = (writes & N) ? nz : before.n_regs & ~changes;
   regs->z_regs = (writes & Z) ? nz : before.z_regs & ~changes;
 
-  // N/Z from known register values.
-  int value = -1;
+  // N/Z from ALU or register values.
+  int value = alu.value;
   int sign = 0x80;
-  if (nz & (A | B)) {
+  if (value < 0 && (nz & (A | B))) {
     const Value *v = value_of(regs, (nz & A) ? REG_A : REG_B);
     if (v->value_known) {
       value = v->value;
     }
-  } else if (nz & X) {
+  } else if (value < 0 && (nz & X)) {
     WordExpr word;
     if (get_word_expr(value_of(regs, REG_XH),
                       value_of(regs, REG_XL), &word)

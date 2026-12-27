@@ -8,7 +8,6 @@
 	staa	buf
 	comb
 	incb
-	clrb
 	stab	buf
 	ldaa	val
 	bne	L4

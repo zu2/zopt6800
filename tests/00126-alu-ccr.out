@@ -1,0 +1,142 @@
+	; CMP/SUB: 128 - 1 = 127, V=1, C=0.
+	ldaa	#128
+	cmpa	#1
+	suba	#1
+	rts
+
+	; CMPB: 0 - 1 = 255, N=1, C=1.
+	clrb
+	cmpb	#1
+	subb	#1
+	rts
+
+	; CBA/SBA: A=5, B=5.
+	ldaa	#5
+	tab
+	cba
+	sba
+	tstb
+	rts
+
+	; BIT/AND: A unchanged by BIT, C unchanged by both.
+	ldaa	#128
+	sec
+	bita	#1
+	sec
+	anda	#1
+	tsta
+	rts
+
+	ldab	#129
+	bitb	#128
+	andb	#1
+	rts
+
+	; ADDB/ADCA: $7fff + 1 = $8000.
+	ldaa	#127
+	ldab	#255
+	addb	#1
+	adca	#0
+	rts
+
+	; SUBB/SBCA: $8000 - 1 = $7fff.
+	ldaa	#128
+	clrb
+	subb	#1
+	sbca	#0
+	rts
+
+	; C=0: ADC/SBC.
+	clc
+	ldab	#127
+	adcb	#1
+	sbcb	#1
+	rts
+
+	; C unknown: ADC/SBC/rotate results unknown.
+	ldaa	#0
+	adca	#0
+	jeq	unknown
+	rts
+
+	ldab	#0
+	sbcb	#0
+	jeq	unknown
+	rts
+
+	ldaa	#0
+	rola
+	jeq	unknown
+	rts
+
+	; ROL/ROR: C in and out.
+	sec
+	ldaa	#128
+	rola
+	rora
+	rts
+
+	; NEG/COM/LSR/ASR/ASL.
+	ldab	#128
+	negb
+	comb
+	lsrb
+	aslb
+	rts
+
+	ldaa	#129
+	asra
+	rts
+
+	; Memory operand.
+	ldab	#3
+	stab	value
+	ldaa	#4
+	adda	value
+	cmpa	#7
+	rts
+
+	; ABA/OR/EOR.
+	ldaa	#3
+	ldab	#5
+	aba
+	oraa	#128
+	eora	#136
+	rts
+
+	; CPX: same high byte, unequal low bytes.
+	ldx	#$0100
+	sec
+	cpx	#$0101
+	rts
+
+	; CPX: high-byte signed overflow, no borrow from low byte.
+	ldx	#$8000
+	clc
+	cpx	#$0101
+	rts
+
+	; CPX: negative high-byte result, V=0.
+	ldx	#$1100
+	cpx	#$1200
+	rts
+
+	; CPX: equal word in memory; C unchanged.
+	ldx	#$1234
+	stx	ptr
+	sec
+	cpx	ptr
+	rts
+
+	; Unknown CPX operand.
+	ldx	#$1234
+	cpx	#symbol
+	jeq	unknown
+	rts
+
+	staa	error
+	rts
+
+unknown:
+	stab	result
+	rts

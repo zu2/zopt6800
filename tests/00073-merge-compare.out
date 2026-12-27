@@ -21,13 +21,11 @@ dead:
 	bne	external
 	suba	#3
 	cmpa	#4
-	beq	dead
 	suba	#5
 	bita	#6
-	jeq	dead
 	andb	#6
 	cmpb	#7
-	bne	dead
+	bra	dead
 entry:
 	subb	#7
 	cmpa	port
@@ -61,7 +59,5 @@ reload:
 	bitb	#8
 	jne	external
 	cmpb	#1
-	bne	done
-	cmpb	#2
 done:
 	rts

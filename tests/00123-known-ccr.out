@@ -94,16 +94,11 @@ L20:
 
 	ldab	#1
 	cmpb	#2
-	beq	L21
 	stab	buf
-L21:
 	rts
 
 	ldaa	#1
 	bita	#2
-	beq	L22
-	staa	buf
-L22:
 	rts
 
 	ldx	#symbol
@@ -123,9 +118,7 @@ L23:
 
 	ldx	#1
 	cpx	#1
-	bne	L26
 	stx	buf
-L26:
 	rts
 
 	ldaa	#127
