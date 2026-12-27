@@ -5,6 +5,7 @@
 	bra L2
 L1:	stab second
 L2:	clc
+	jsr read_c
 	tsta
 	beq L3
 	stab result
@@ -18,6 +19,7 @@ L3:	rts
 L4:	pulb
 	staa second
 L5:	clc
+	jsr read_c
 	tsta
 	beq L6
 	stab result
@@ -47,6 +49,7 @@ L9:	rts
 	bra L11
 L10:	stx second
 L11:	clc
+	jsr read_c
 	tsta
 	beq L12
 	stab result

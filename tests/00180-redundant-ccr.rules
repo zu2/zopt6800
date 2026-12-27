@@ -1,0 +1,3 @@
+;@call keep_c in none out none keeps C
+;@call read_c in C out none keeps C
+;@call clobber in none out none

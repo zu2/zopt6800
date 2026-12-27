@@ -7,6 +7,7 @@ L1:
 	stab	second
 L2:
 	clc
+	jsr	read_c
 	beq	L3
 	stab	result
 L3:
@@ -22,6 +23,7 @@ L4:
 	staa	second
 L5:
 	clc
+	jsr	read_c
 	beq	L6
 	stab	result
 L6:
@@ -36,7 +38,6 @@ L7:
 	pula
 	stab	second
 L8:
-	clc
 	tsta
 	beq	L9
 	stab	result
@@ -56,6 +57,7 @@ L10:
 	stx	second
 L11:
 	clc
+	jsr	read_c
 	beq	L12
 	stab	result
 L12:
@@ -64,7 +66,6 @@ L12:
 	; Back edge changes A, so TSTA is still needed.
 	tab
 	stab	result
-	clc
 L13:
 	tsta
 	beq	L14

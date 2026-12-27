@@ -1,11 +1,9 @@
 	; Immediate LDX/LDS: N, Z, V and C.
 	sec
-	sev
 	ldx	#$8000
 	rts
 
 	clc
-	sev
 	lds	#0
 	rts
 
@@ -50,7 +48,6 @@
 	clrb
 	stab	1,x
 	ldx	0,x
-	cpx	#$8000
 	ldaa	0,x
 	jpl	unknown
 	ldx	0,x
@@ -107,7 +104,6 @@
 	rts
 
 	ldx	#$1200
-	cpx	#$1201
 	rts
 
 	ldx	#$1234

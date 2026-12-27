@@ -7,8 +7,6 @@ L1:
 	ldaa	#5
 L2:
 	ldab	other
-	bita	#4
-	bita	#2
 	bita	#1
 	jeq	unknown
 	rts
@@ -23,7 +21,6 @@ L3:
 	andb	#127
 	tba
 L4:
-	cba
 	bitb	#128
 	rts
 

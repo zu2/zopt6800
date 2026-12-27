@@ -3808,36 +3808,22 @@ static void shorten_jumps(Program *prog)
 
 static bool is_redundant_instruction(const Line *line)
 {
+  const Instruction *ins = &instructions[line->op];
+
   if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
+    return false;
+  }
+  if (ins->flow != NORMAL || !ins->write || (ins->write & (MEM | I))) {
     return false;
   }
   if ((line->changes & ~CCR) || (line->changes & line->live)) {
     return false;
   }
 
-  if (same_compare(&line->before, line)) {
-    return true;
-  }
-
-  switch (line->op) {
-  case OP_CPX:
-    return is_cpx_zero(line);
-  case OP_TSTA:
-  case OP_TSTB:
-  case OP_LDAA:
-  case OP_LDAB:
-  case OP_LDX:
-  case OP_LDS:
-  case OP_CLRA:
-  case OP_CLRB:
-  case OP_TSX:
-  case OP_TXS:
-  case OP_TAB:
-  case OP_TBA:
-    return true;
-  default:
-    return false;
-  }
+  Address addr;
+  return line->mode == INHERENT
+      || line->mode == IMMEDIATE
+      || parse_location(line, &addr);
 }
 
 // Track flags affected by deletion until overwritten.

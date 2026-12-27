@@ -3,7 +3,6 @@
 	inc	buf
 	inc	buf
 	com	buf
-	tst	buf
 	ldab	buf
 	cmpb	#253
 	rts

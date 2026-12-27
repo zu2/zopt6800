@@ -4,7 +4,6 @@
 	andb	#63
 	cba
 	bcc	L1
-	bita	#64
 	bitb	#32
 	rts
 L1:
@@ -16,8 +15,6 @@ L1:
 	orab	#160
 	cba
 	ble	L2
-	bitb	#64
-	bita	#32
 	rts
 L2:
 	rts
@@ -29,7 +26,6 @@ L2:
 	stab	value
 	cmpa	value
 	bcc	L3
-	bita	#64
 	bitb	#32
 	rts
 L3:

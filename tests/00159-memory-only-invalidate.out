@@ -2,7 +2,6 @@
 	clr	buf
 	inc	buf
 	stab	buf
-	tst	buf
 	jeq	unknown
 	rts
 

@@ -5,7 +5,6 @@
 
 	.code
 	stab	buf
-	sev
 	psha
 	clrb
 
@@ -27,8 +26,6 @@ L4:
 	adca	#0
 
 	.code
-	ldab	buf
-	bitb	#1
 	ldaa	other
 	ldab	buf
 	bmi	L5

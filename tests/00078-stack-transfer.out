@@ -23,10 +23,10 @@
 	tsx
 	ldab	2,x
 	ldaa	1,x
+	tsta
 	bne	L1
 	inx
 L1:
-	clc
 	rts
 
 	.code

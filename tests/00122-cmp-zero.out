@@ -25,8 +25,6 @@ L3:
 	clra
 	rts
 
-	cmpa	#1
-	cmpb	#<symbol
 	cmpa	0,x
 	cmpb	#0	;@keep
 	;@opt off
@@ -42,8 +40,6 @@ L4:
 	rts
 
 	stab	buf
-	bitb	#1
-	tstb
 	beq	L5
 	inca
 L5:

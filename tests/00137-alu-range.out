@@ -2,7 +2,6 @@
 	anda	#15
 	adda	#16
 	ldab	other
-	bita	#16
 	bita	#224
 	rts
 

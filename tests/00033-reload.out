@@ -10,9 +10,7 @@
 	pshb
 
 	ldaa	value
-	bita	#1
 	; comment
-	ldaa	value
 	jsr	func
 	ldaa	value
 	;@opt off

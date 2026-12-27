@@ -20,11 +20,8 @@ dead:
 	cmpa	#3
 	bne	external
 	suba	#3
-	cmpa	#4
 	suba	#5
-	bita	#6
 	andb	#6
-	cmpb	#7
 	bra	dead
 entry:
 	subb	#7

@@ -85,7 +85,5 @@ L13:
 
 	; V must be cleared even if B is unchanged
 	stab	buf
-	sev
-	ldab	buf
 	tpa
 	rts

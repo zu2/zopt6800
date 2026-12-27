@@ -19,7 +19,6 @@ L2:
 	clrb
 	stab	ptr+1
 	ldx	ptr
-	tst	ptr
 	bne	L3
 	stx	result
 L3:

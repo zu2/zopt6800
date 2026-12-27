@@ -1,6 +1,5 @@
 	; CMP: A == [value].
 	ldaa	value
-	cmpa	value
 	tsta
 	jeq	unknown
 	rts
@@ -13,7 +12,6 @@
 	; CBA/SBA: A == B.
 	ldaa	value
 	tab
-	cba
 	sba
 	tstb
 	jeq	unknown
@@ -48,15 +46,12 @@
 
 	; BIT/AND: either operand is zero.
 	ldaa	value
-	sec
-	bita	#0
 	tsta
 	jeq	unknown
 	rts
 
 	clra
 	sec
-	bita	value
 	rts
 
 	clrb

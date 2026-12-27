@@ -2,7 +2,6 @@
 	anda	#127
 	tab
 	incb
-	bita	#128
 	bitb	#128
 	jne	unknown
 	rts
@@ -13,8 +12,6 @@
 	cba
 	jne	L1
 	ins
-	bita	#1
-	bitb	#128
 	sba
 L1:
 	rts
@@ -44,7 +41,6 @@ L1:
 	staa	value
 	ldab	other
 	stab	value
-	bita	#128
 	tba
 	bita	#128
 	jne	unknown

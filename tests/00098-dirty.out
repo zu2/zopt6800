@@ -12,18 +12,12 @@ L2:
 
 	ldab	buf
 L3:
-	tstb
-	jpl	L4
-	cmpb	#3
-	bra	L3
-L4:
+	bmi	L3
 	clra
 	rts
 
 	tsx
 	stab	0,x
-	cmpb	#3
-	tstb
 	jpl	L5
 	clrb
 L5:

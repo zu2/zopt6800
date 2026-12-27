@@ -1,0 +1,120 @@
+	; Overwritten compares and tests.
+	cmpa	#43
+	rts
+
+	clra
+	rts
+
+	ldaa	#1
+	rts
+
+	; LDAA does not overwrite C.
+	cmpa	#42
+	ldaa	#1
+	rts
+
+	ldaa	#1
+	rts
+
+	; One SEC must remain.
+	sec
+	adca	#0
+	rts
+
+	clc
+	rts
+
+	sev
+	rts
+
+	clv
+	rts
+
+	; Both edges supply C.
+	beq	L1
+	sec
+	bra	L2
+L1:
+	clc
+L2:
+	adca	#0
+	rts
+
+	; The back edge also needs C.
+	ldab	count
+L3:
+	sec
+	adca	#0
+	decb
+	bne	L3
+	rts
+
+	; Calls preserving, reading and changing C.
+	jsr	keep_c
+	sec
+	adca	#0
+	rts
+
+	sec
+	jsr	read_c
+	adca	#0
+	rts
+
+	jsr	clobber
+	sec
+	adca	#0
+	rts
+
+	; An unknown call may read C.
+	sec
+	jsr	unknown
+	rts
+
+	; Tracked memory reads.
+	clra
+	rts
+
+	clra
+	rts
+
+	ldab	#1
+	rts
+
+	; Numeric absolute reads and memory writes remain.
+	cmpa	$8000
+	clra
+	rts
+
+	tst	$8000
+	clra
+	rts
+
+	staa	value
+	clra
+	rts
+
+	inc	value
+	clra
+	rts
+
+	; I writes remain even when I is unchanged.
+	sei
+	sei
+	cli
+	cli
+	rts
+
+	ldaa	#$10
+	tap
+	tap
+	clra
+	rts
+
+	; NOP, keep and locked code remain.
+	nop
+	cmpa	#42	;@keep
+	;@opt off
+	cmpa	#42
+	cmpa	#43
+	;@opt on
+	rts

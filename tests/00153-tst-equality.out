@@ -9,9 +9,6 @@ L1:
 	; TST establishes N for B.
 	ldab	value
 	tst	value
-	bpl	L2
-	bitb	#128
-L2:
 	rts
 
 	; TST XH establishes N for X.
@@ -23,7 +20,6 @@ L2:
 	clra
 	staa	ptr+1
 	ldx	ptr
-	tst	ptr
 	bne	L4
 	stx	result
 L4:
@@ -70,7 +66,6 @@ L8:
 	; TST leaves the load/store equality intact.
 	tsx
 	ldab	0,x
-	tst	0,x
 	clc
 	beq	L9
 	stab	result

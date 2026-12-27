@@ -7,12 +7,11 @@ L1:
 	rts
 
 	anda	#1
-	clc
+	tsta
 	adcb	#0
 	rts
 
 	ldab	buf
-	sec
 	tstb
 	adca	#0
 	rts
@@ -46,10 +45,7 @@ L6:
 
 	beq	L7
 	ldab	a1
-	bra	L8
 L7:
-	cmpb	#3
-L8:
 	tstb
 	beq	L9
 	incb
@@ -57,7 +53,6 @@ L9:
 	clra
 	rts
 
-	cmpb	#3
 	tstb
 	beq	L10
 	incb

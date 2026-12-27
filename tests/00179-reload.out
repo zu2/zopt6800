@@ -39,7 +39,6 @@
 	clrb
 	stab	1,x
 	ldx	0,x
-	cpx	#$8000
 	ldaa	0,x
 	jpl	unknown
 	rts
@@ -63,7 +62,6 @@
 	adda	#1
 	sei
 	sec
-	sev
 	lds	#$8000
 	tpa
 	cmpa	#$f9

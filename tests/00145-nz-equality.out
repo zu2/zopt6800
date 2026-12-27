@@ -4,6 +4,7 @@
 	stab	result
 	pulb
 	clc
+	jsr	read_c
 	beq	L1
 	stab	result
 L1:
@@ -14,6 +15,7 @@ L1:
 	staa	result
 	pula
 	clc
+	jsr	read_c
 	bmi	L2
 	staa	result
 L2:
@@ -33,7 +35,6 @@ L3:
 	tab
 	stab	result
 	pula
-	clc
 	tsta
 	beq	L4
 	stab	result

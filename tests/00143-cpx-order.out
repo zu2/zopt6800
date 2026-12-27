@@ -3,8 +3,6 @@
 	blt	L1
 	stx	ptr
 	ldaa	ptr
-	bita	#128
-	bita	#64
 	rts
 L1:
 	rts
@@ -14,7 +12,6 @@ L1:
 	bge	L2
 	stx	ptr
 	ldaa	ptr
-	bita	#128
 	bita	#64
 	rts
 L2:
@@ -28,8 +25,6 @@ L2:
 	ble	L3
 	stx	ptr
 	ldaa	ptr
-	bita	#128
-	bita	#64
 	rts
 L3:
 	rts
@@ -42,7 +37,6 @@ L3:
 	bmi	L4
 	stx	ptr
 	ldaa	ptr
-	bita	#128
 	tsta
 	jeq	unknown
 	rts
@@ -70,7 +64,6 @@ L5:
 	cpx	#16400
 	bgt	L6
 	stx	ptr
-	bita	#128
 	bita	#64
 	jne	unknown
 	rts
@@ -97,7 +90,6 @@ L7:
 	ldx	ptr
 	cpx	ptr+2
 	jpl	L8
-	bita	#64
 	bitb	#32
 	rts
 L8:

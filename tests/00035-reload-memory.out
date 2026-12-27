@@ -39,8 +39,6 @@
 	clra
 
 	.code
-	ldab	buf
-	bitb	#1
 	dec	buf
 	ldab	buf
 	clra

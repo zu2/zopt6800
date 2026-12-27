@@ -1,7 +1,6 @@
 	; A=XH: N matches, Z need not match.
 	ldaa	ptr
 	ldx	ptr
-	clc
 	bmi	L1
 	staa	result
 L1:
@@ -11,7 +10,6 @@ L1:
 	; A=XH, unknown XL: TSTA must stay for Z.
 	ldaa	ptr
 	ldx	ptr
-	clc
 	tsta
 	beq	L2
 	staa	result
@@ -23,7 +21,6 @@ L2:
 	stab	ptr
 	ldaa	ptr+1
 	ldx	ptr
-	clc
 	tsta
 	bmi	L3
 	staa	result
@@ -35,7 +32,6 @@ L3:
 	stab	ptr
 	ldaa	ptr+1
 	ldx	ptr
-	clc
 	beq	L4
 	staa	result
 L4:
@@ -47,7 +43,6 @@ L4:
 	stab	ptr+1
 	ldaa	ptr
 	ldx	ptr
-	clc
 	beq	L5
 	staa	result
 L5:
@@ -58,6 +53,7 @@ L5:
 	staa	ptr+1
 	ldx	ptr
 	clc
+	jsr	read_c
 	beq	L6
 	staa	result
 L6:
@@ -69,7 +65,6 @@ L6:
 	ldaa	ptr
 	ldx	ptr
 	tsx
-	clc
 	beq	L7
 	staa	result
 L7:
@@ -90,7 +85,6 @@ L8:
 	; A=XL, unknown XH: N must not match.
 	ldaa	ptr+1
 	ldx	ptr
-	clc
 	tsta
 	bmi	L9
 	staa	result

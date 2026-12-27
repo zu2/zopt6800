@@ -56,6 +56,7 @@ L5:	rts
 	staa ptr+1
 	ldx ptr
 	clc
+	jsr read_c
 	tsta
 	beq L6
 	staa result

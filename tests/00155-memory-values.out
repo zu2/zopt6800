@@ -2,8 +2,6 @@
 	ldaa	#5
 	staa	buf
 	ldaa	#10
-	tst	buf
-	cmpa	#10
 	ldab	buf
 	cmpb	#5
 	rts
@@ -29,7 +27,6 @@
 	stx	buf
 	ldx	#bar
 	ldx	buf
-	cpx	#foo
 	stx	result
 	rts
 

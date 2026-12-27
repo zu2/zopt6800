@@ -18,7 +18,6 @@ L2:
 	beq	L3
 	stx	ptr
 	ldaa	ptr
-	bita	#128
 	bita	#64
 L3:
 	rts
@@ -63,7 +62,6 @@ L6:
 L7:
 	stx	ptr
 	ldaa	ptr
-	bita	#64
 	rts
 
 	; BGT with unequal low bytes: XH >= $3f.

@@ -74,7 +74,6 @@ L7:
 
 	; CPX reads two memory bytes.
 	ldx	#$1234
-	cpx	ptr
 	stab	ptr+1
 	bne	L8
 	ldx	ptr

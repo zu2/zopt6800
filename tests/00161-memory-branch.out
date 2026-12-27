@@ -16,7 +16,6 @@ L2:
 	cmpa	value
 	bcc	L3
 	ldab	value
-	bitb	#128
 L3:
 	rts
 

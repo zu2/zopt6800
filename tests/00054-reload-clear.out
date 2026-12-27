@@ -11,8 +11,6 @@
 	adca	#0
 
 	psha
-	sec
-	clra
 	adcb	#0
 
 	pshb

@@ -27,14 +27,12 @@
 
 	; CLR records a memory-only zero.
 	clr	value
-	tst	value
 	rts
 
 	; INC records a memory-only result.
 	clra
 	staa	value
 	inc	value
-	tst	value
 	rts
 
 	; TST must not reuse an alias invalidated by a 2-byte store.

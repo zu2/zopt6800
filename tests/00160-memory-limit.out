@@ -15,11 +15,6 @@
 	staa	buf+5
 	inca
 	staa	buf+6
-	cmpa	#7
-	cmpb	#42
-	cpx	#$1234
-	tst	buf+6
-	tst	buf+4
 	tst	buf
 	jeq	unknown
 	rts
@@ -60,9 +55,6 @@ L1:
 L2:
 	tst	buf
 	jeq	unknown
-	cmpa	#17
-	cmpb	#18
-	cpx	#$5678
 	ldaa	buf
 	cmpa	buf+1
 	jne	unknown

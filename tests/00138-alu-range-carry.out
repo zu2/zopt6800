@@ -2,7 +2,6 @@
 	anda	#15
 	adca	#16
 	ldab	other
-	bita	#192
 	bita	#16
 	jeq	unknown
 	rts
@@ -20,7 +19,6 @@
 	orab	#32
 	sbcb	#16
 	ldaa	other
-	bitb	#224
 	bitb	#16
 	jeq	unknown
 	rts

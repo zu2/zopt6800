@@ -37,7 +37,6 @@
 
 	ldx	#$ffff
 	sec
-	sev
 	inx
 	stx	buf
 	rts
@@ -117,7 +116,6 @@ L23:
 	rts
 
 	ldx	#1
-	cpx	#1
 	stx	buf
 	rts
 

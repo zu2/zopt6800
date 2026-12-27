@@ -5,8 +5,6 @@
 	coma
 	lsra
 	ldab	other
-	bita	#64
-	bita	#128
 	bita	#1
 	jeq	unknown
 	rts
@@ -23,7 +21,6 @@
 	anda	#1
 	rola
 	ldab	other
-	bita	#128
 	bita	#1
 	jeq	unknown
 	rts
@@ -32,7 +29,6 @@
 	orab	#128
 	asrb
 	ldaa	other
-	bitb	#64
 	bitb	#128
 	rts
 
@@ -51,7 +47,6 @@ L1:
 	bita	#3
 	bne	L2
 	ldab	other
-	bita	#1
 	bita	#2
 L2:
 	rts

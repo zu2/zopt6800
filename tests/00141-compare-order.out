@@ -13,7 +13,6 @@ L1:
 	rts
 L2:
 	ldaa	other
-	bitb	#128
 	bitb	#64
 	rts
 
@@ -30,7 +29,6 @@ L3:
 	cmpa	#191
 	bls	L4
 	ldab	other
-	bita	#128
 	bita	#64
 	rts
 L4:
@@ -40,7 +38,6 @@ L4:
 	cmpa	#64
 	blt	L5
 	ldab	other
-	bita	#128
 	bita	#64
 	rts
 L5:
@@ -50,7 +47,6 @@ L5:
 	cmpb	#192
 	bge	L6
 	ldaa	other
-	bitb	#128
 	bitb	#64
 	rts
 L6:
@@ -60,7 +56,6 @@ L6:
 	cmpa	#63
 	ble	L7
 	ldab	other
-	bita	#128
 	bita	#64
 	rts
 L7:
@@ -70,7 +65,6 @@ L7:
 	cmpb	#191
 	bgt	L8
 	ldaa	other
-	bitb	#128
 	bitb	#64
 	rts
 L8:

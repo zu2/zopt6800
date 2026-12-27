@@ -1,34 +1,27 @@
 	; CMP/SUB: 128 - 1 = 127, V=1, C=0.
 	ldaa	#128
-	cmpa	#1
 	suba	#1
 	rts
 
 	; CMPB: 0 - 1 = 255, N=1, C=1.
 	clrb
-	cmpb	#1
 	subb	#1
 	rts
 
 	; CBA/SBA: A=5, B=5.
 	ldaa	#5
 	tab
-	cba
 	sba
 	tstb
 	rts
 
 	; BIT/AND: A unchanged by BIT, C unchanged by both.
 	ldaa	#128
-	sec
-	bita	#1
-	sec
 	anda	#1
 	tsta
 	rts
 
 	ldab	#129
-	bitb	#128
 	andb	#1
 	rts
 
@@ -107,7 +100,6 @@
 	; CPX: same high byte, unequal low bytes.
 	ldx	#$0100
 	sec
-	cpx	#$0101
 	rts
 
 	; CPX: high-byte signed overflow, no borrow from low byte.

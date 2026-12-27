@@ -29,7 +29,6 @@
 	adda	#0
 	sei
 	tpa
-	cmpa	#$d4
 	rts
 
 	; TAP with known bits.
@@ -44,15 +43,12 @@
 	sev
 	cli
 	tpa
-	bita	#$11
-	bita	#$02
 	bita	#$20
 	jeq	unknown
 	rts
 
 	; TPA always sets bits 7 and 6.
 	tpa
-	bita	#$80
 	bita	#$40
 	rts
 

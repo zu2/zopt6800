@@ -1,10 +1,8 @@
 	; LDS, TSX, INS, DES.
 	lds	#$12ff
 	tsx
-	cpx	#$1300
 	ins
 	tsx
-	cpx	#$1301
 	des
 	tsx
 	cpx	#$1300
@@ -23,7 +21,6 @@
 	txs
 	sts	saved
 	ldaa	saved
-	cmpa	#$0f
 	ldab	saved+1
 	cmpb	#$ff
 	rts
@@ -32,11 +29,9 @@
 	lds	#$1000
 	clrb
 	sec
-	sev
 	pshb
 	pula
 	tsx
-	cpx	#$1001
 	rts
 
 	; Known high bit, no carry from SL.
@@ -82,7 +77,6 @@
 	ldaa	saved
 	tab
 	tsx
-	cpx	#1
 L1:
 	rts
 
@@ -184,7 +178,6 @@ L9:
 L10:
 	sts	saved
 	ldaa	saved
-	cmpa	#$12
 	ldab	saved+1
 	jeq	unknown
 	rts
@@ -199,7 +192,6 @@ L11:
 L12:
 	bne	L13
 	tsx
-	cpx	#1
 L13:
 	rts
 
@@ -208,7 +200,6 @@ L13:
 	sts	saved
 	clr	saved
 	tsx
-	cpx	#$1235
 	rts
 
 	; Unknown SP after call.

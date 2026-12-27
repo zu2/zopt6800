@@ -12,7 +12,6 @@
 L1:
 	rts
 
-	sec
 	tstb
 	adca	#0
 	rts

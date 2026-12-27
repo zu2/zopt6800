@@ -1,7 +1,5 @@
 	ldab	buf
-	bitb	#1
 L1:
-	ldab	buf
 	nop
 	bne	L1
 	rts

@@ -12,7 +12,6 @@ L1:
 	cpx	#0
 	tpa
 	ldx	ptr
-	cpx	#1
 	cpx	0
 	inx
 	cpx	#0

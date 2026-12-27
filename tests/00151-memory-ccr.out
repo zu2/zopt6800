@@ -1,7 +1,6 @@
 	; TST reads a known zero without changing memory.
 	clra
 	staa	value
-	tst	value
 	rts
 
 	; Partially known negative byte.

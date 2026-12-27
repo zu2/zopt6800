@@ -46,7 +46,6 @@
 	ldx	ptr
 	incb
 	stab	ptr+1
-	cpx	ptr
 	rts
 
 	; LDX/STX: high known, low unknown.

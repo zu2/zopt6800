@@ -92,16 +92,19 @@ L5:	cmpa #42
 	rts
 
 	cba
+	bne fail
 	pulb
 	cba
 	rts
 
 	cmpa value
+	bne fail
 	stab value
 	cmpa value
 	rts
 
 	cmpa 0,x
+	bne fail
 	inx
 	cmpa 0,x
 	rts
@@ -109,12 +112,14 @@ L5:	cmpa #42
 ; INS releases a stack location.
 	tsx
 	cmpa 0,x
+	bne fail
 	ins
 	cmpa 0,x
 	rts
 
 ; CPX reads two bytes.
 	cpx ptr
+	bne fail
 	stab ptr+1
 	cpx ptr
 	rts

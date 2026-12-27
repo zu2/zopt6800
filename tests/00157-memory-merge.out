@@ -25,7 +25,6 @@ L3:
 L4:
 	pula
 	ldab	buf
-	bitb	#4
 	bitb	#2
 	jeq	unknown
 	rts
@@ -43,7 +42,6 @@ L5:
 	pulb
 L6:
 	ldaa	buf
-	cmpa	buf+1
 	staa	result
 	rts
 

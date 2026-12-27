@@ -1,10 +1,9 @@
 	ldab	value
-	clc
+	tstb
 	adca	#0
 	rts
 
 	ldab	buf
-	sec
 L1:
 	inx
 	bne	L1
@@ -14,7 +13,6 @@ L1:
 L2:
 	adca	#0
 	ldab	buf
-	sec
 	tstb
 	bne	L2
 	cmpa	#5
