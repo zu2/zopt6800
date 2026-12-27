@@ -2333,11 +2333,32 @@ static int execute(Registers *regs, const Line *line)
     break;
   case OP_INX:
   case OP_DEX: {
-    int delta = line->op == OP_INX ? 1 : -1;
+    bool inc = line->op == OP_INX;
+    const Value *h = value_of(&before, REG_XH);
+    const Value *l = value_of(&before, REG_XL);
     WordExpr word;
-    if (get_word_expr(value_of(&before, REG_XH), value_of(&before, REG_XL), &word)) {
-      word.value += delta;
+    if (get_word_expr(h, l, &word)) {
+      word.value += inc ? 1 : -1;
       record_word_expr(regs, REG_XH, REG_XL, word);
+    }
+
+    AluResult low = inc
+        ? add8(l->bits, bits_of(1), 0)
+        : sub8(l->bits, bits_of(1), 0);
+    int carry = (low.set & C) ? 1 : (low.clear & C) ? 0 : -1;
+    AluResult high = inc
+        ? add8(h->bits, bits_of(0), carry)
+        : sub8(h->bits, bits_of(0), carry);
+    record_bits(regs, REG_XH, high.bits);
+    record_bits(regs, REG_XL, low.bits);
+
+    clear |= low.clear & Z;
+    // INX: X == $FFFF, DEX: X == $0001.
+    if (inc ? h->bits.clear : h->bits.set) {
+      clear |= Z;
+    }
+    if (!inc && h == l) {
+      clear |= Z;
     }
     break;
   }
