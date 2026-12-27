@@ -5,6 +5,7 @@
 	.export flags ;@call in none out none keeps C,Z
 	.export caller ;@call in none out none keeps X
 	.export tail ;@call in none out none keeps X
+	.export half ;@call in A out none keeps H,C
 	.code
 shift:
 	stx @tmp1
@@ -39,3 +40,6 @@ caller:
 	rts
 tail:
 	jmp destroy
+half:
+	adda #1
+	rts

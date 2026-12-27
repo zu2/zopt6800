@@ -1,0 +1,109 @@
+	; TAP: N=Z=1, V=C=0.
+	ldaa	#$cc
+	tap
+	cmpa	#$cc
+	rts
+
+	; TAP: all six CCR bits.
+	ldaa	#$3f
+	tap
+	tpa
+	cmpa	#$ff
+	rts
+
+	ldaa	#$c0
+	tap
+	tpa
+	cmpa	#$c0
+	rts
+
+	; H/I: bit 5/4.
+	ldaa	#$0f
+	adda	#1
+	cli
+	tpa
+	cmpa	#$e0
+	rts
+
+	clra
+	adda	#0
+	sei
+	tpa
+	cmpa	#$d4
+	rts
+
+	; TAP with known bits.
+	anda	#$fc
+	oraa	#$08
+	tap
+	jeq	unknown
+	rts
+
+	; TPA with known bits.
+	clc
+	sev
+	cli
+	tpa
+	bita	#$11
+	bita	#$02
+	bita	#$20
+	jeq	unknown
+	rts
+
+	; TPA always sets bits 7 and 6.
+	tpa
+	bita	#$80
+	bita	#$40
+	rts
+
+	; TPA does not change CCR.
+	ldaa	#$35
+	tap
+	tpa
+	tsta
+	tpa
+	cmpa	#$f8
+	rts
+
+	ldaa	#$0a
+	tap
+	tpa
+	rts
+
+	; TAP replaces old N/Z relations.
+	clrb
+	ldaa	#$08
+	tap
+	tstb
+	rts
+
+	ldaa	#$08
+	ldab	value
+	tap
+	tstb
+	jpl	unknown
+	rts
+
+	; TPA must not attach N/Z to A.
+	ldab	value
+	tpa
+	bmi	L1
+	rts
+L1:
+	tstb
+	rts
+
+	; Unknown CCR bits remain unknown.
+	ldaa	value
+	tap
+	jcs	unknown
+	tpa
+	bita	#$20
+	jne	unknown
+	rts
+
+	staa	error
+	rts
+unknown:
+	stab	result
+	rts

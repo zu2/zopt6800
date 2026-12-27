@@ -1021,12 +1021,11 @@ static int collect_calls(Line *head)
 
 static void dump_register_mask(FILE *fp, int mask)
 {
-  const char *names = "ABSXHNZVCI";
-  const int bits[] = {A, B, S, X, H, N, Z, V, C, I};
+  const char *names = "ABXS  HINZVC";
 
-  for (int i = 0; names[i]; i++) {
-    if (mask & bits[i]) {
-      fputc(names[i], fp);
+  for (int reg = A; reg; reg >>= 1, names++) {
+    if (mask & reg) {
+      fputc(*names, fp);
     }
   }
 }
@@ -2504,6 +2503,16 @@ static int execute(Registers *regs, const Line *line)
 
   // Record instruction results.
   switch (line->op) {
+  case OP_TAP: {
+    Bits a = value_of(&before, REG_A)->bits;
+    alu.clear = a.clear & CCR;
+    alu.set = a.set & CCR;
+    break;
+  }
+  case OP_TPA:
+    alu.bits.clear = before.conditions.clear & CCR;
+    alu.bits.set = (before.conditions.set & CCR) | 0xc0;
+    break;
   case OP_TAB:
     if (changes & B) {
       copy_register(regs, REG_B, REG_A);
@@ -3333,7 +3342,7 @@ static bool analyze_saved_lines(Line *tail, int reg)
 static void lint_keeps(Program *prog, int keeps)
 {
   analyze_registers(prog->head);
-  for (int reg = 1; reg <= keeps; reg <<= 1) {
+  for (int reg = A; reg; reg >>= 1) {
     if (!(keeps & reg)) {
       continue;
     }

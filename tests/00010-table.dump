@@ -1,6 +1,6 @@
 1||nop|||nop|inh|1|2|||normal
-2||tap|||tap|inh|1|2|A|HNZVCI|normal
-3||tpa|||tpa|inh|1|2|HNZVCI|A|normal
+2||tap|||tap|inh|1|2|A|HINZVC|normal
+3||tpa|||tpa|inh|1|2|HINZVC|A|normal
 4||inx|||inx|inh|1|4|X|XZ|normal
 5||dex|||dex|inh|1|4|X|XZ|normal
 6||clv|||clv|inh|1|2||V|normal
@@ -54,9 +54,9 @@
 39||psha|||psha|inh|1|4|AS|S|normal
 40||pshb|||pshb|inh|1|4|BS|S|normal
 41||rts|||rts|inh|1|5|S|S|return
-42||rti|||rti|inh|1|10|S|ABSXHNZVCI|return
-43||wai|||wai|inh|1|9|ABSXHNZVCI|S|interrupt
-44||swi|||swi|inh|1|12|ABSXHNZVCI|SI|interrupt
+42||rti|||rti|inh|1|10|S|ABXSHINZVC|return
+43||wai|||wai|inh|1|9|ABXSHINZVC|S|interrupt
+44||swi|||swi|inh|1|12|ABXSHINZVC|SI|interrupt
 45||nega|||nega|inh|1|2|A|ANZVC|normal
 46||coma|||coma|inh|1|2|A|ANZVC|normal
 47||lsra|||lsra|inh|1|2|A|ANZVC|normal
@@ -157,9 +157,9 @@
 141||staa|12,x||staa|idx|2|6|AX|NZV|normal
 142||staa|4096||staa|ext|3|5|A|NZV|normal
 143||sts|@12||sts|dir|2|5|S|NZV|normal
-144||sts|12,x||sts|idx|2|7|SX|NZV|normal
+144||sts|12,x||sts|idx|2|7|XS|NZV|normal
 145||sts|4096||sts|ext|3|6|S|NZV|normal
-146||jsr|12,x||jsr|idx|2|8|SX|S|call
+146||jsr|12,x||jsr|idx|2|8|XS|S|call
 147||jsr|4096||jsr|ext|3|9|S|S|call
 148||subb|#1||subb|imm|2|2|B|BNZVC|normal
 149||subb|@12||subb|dir|2|3|B|BNZVC|normal
