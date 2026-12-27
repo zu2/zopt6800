@@ -1,0 +1,54 @@
+	; INC changes memory, not A.
+	ldaa	#1
+	staa	value
+	inc	value
+	cmpa	#1
+	ldaa	value
+	staa	result
+	rts
+
+	; DEC changes memory, not B.
+	ldab	#1
+	stab	value
+	dec	value
+	cmpb	#1
+	ldab	value
+	stab	result
+	rts
+
+	; Indexed write invalidates the old byte.
+	tsx
+	ldaa	#128
+	staa	0,x
+	asl	0,x
+	ldaa	0,x
+	staa	result
+	rts
+
+	; Memory-only values are not recorded.
+	clr	value
+	tst	value
+	jne	unknown
+	rts
+
+	; INC output is not attached to the old register value.
+	clra
+	staa	value
+	inc	value
+	tst	value
+	jeq	unknown
+	rts
+
+	; TST must not reuse an alias invalidated by a 2-byte store.
+	clra
+	staa	value
+	stx	value-1
+	tst	value
+	jne	unknown
+	rts
+
+	staa	error
+	rts
+unknown:
+	stab	result
+	rts

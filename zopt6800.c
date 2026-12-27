@@ -2050,59 +2050,81 @@ static AluResult shift_right8(Bits a, int high)
   return shift_result(bits, bit_value(a, 1));
 }
 
-static AluResult accumulator_alu(const Registers *regs, const Line *line)
+static AluResult byte_alu(const Registers *regs, const Line *line)
 {
   const Instruction *ins = &instructions[line->op];
   AluResult unknown = {0};
-  int read = ins->read & (A | B);
-  if (!read || (ins->write & MEM)) {
+  if (!(ins->write & NZV)) {
     return unknown;
   }
-  const Value *lhs = value_of(regs, (read & A) ? REG_A : REG_B);
-  Bits a = lhs->bits;
+
+  int read = ins->read & (A | B);
+  Value lhs = read
+      ? *value_of(regs, (read & A) ? REG_A : REG_B)
+      : byte_value(regs, line);
+  Bits a = lhs.bits;
   int carry = 0;
   if (ins->read & C) {
     carry = (regs->set_flags & C) ? 1 : (regs->clear_flags & C) ? 0 : -1;
   }
 
-  if (line->mode == INHERENT && read != (A | B)) {
-    switch (line->op) {
-    case OP_INCA:
-    case OP_INCB:
-      return add8(a, bits_of(1), 0);
-    case OP_DECA:
-    case OP_DECB:
-      return sub8(a, bits_of(1), 0);
-    case OP_NEGA:
-    case OP_NEGB:
-      return sub8(bits_of(0), a, 0);
-    case OP_COMA:
-    case OP_COMB:
-      return alu_bits((Bits){a.set, a.clear});
-    case OP_ASLA:
-    case OP_ASLB:
-    case OP_ROLA:
-    case OP_ROLB:
-      return shift_left8(a, carry);
-    case OP_LSRA:
-    case OP_LSRB:
-      return shift_right8(a, 0);
-    case OP_ASRA:
-    case OP_ASRB:
-      return shift_right8(a, bit_value(a, 0x80));
-    case OP_RORA:
-    case OP_RORB:
-      return shift_right8(a, carry);
-    default:
-      return unknown;
-    }
+  switch (line->op) {
+  case OP_INCA:
+  case OP_INCB:
+  case OP_INC:
+    return add8(a, bits_of(1), 0);
+  case OP_DECA:
+  case OP_DECB:
+  case OP_DEC:
+    return sub8(a, bits_of(1), 0);
+  case OP_NEGA:
+  case OP_NEGB:
+  case OP_NEG:
+    return sub8(bits_of(0), a, 0);
+  case OP_COMA:
+  case OP_COMB:
+  case OP_COM:
+    return alu_bits((Bits){a.set, a.clear});
+  case OP_ASLA:
+  case OP_ASLB:
+  case OP_ASL:
+  case OP_ROLA:
+  case OP_ROLB:
+  case OP_ROL:
+    return shift_left8(a, carry);
+  case OP_LSRA:
+  case OP_LSRB:
+  case OP_LSR:
+    return shift_right8(a, 0);
+  case OP_ASRA:
+  case OP_ASRB:
+  case OP_ASR:
+    return shift_right8(a, bit_value(a, 0x80));
+  case OP_RORA:
+  case OP_RORB:
+  case OP_ROR:
+    return shift_right8(a, carry);
+  case OP_TSTA:
+  case OP_TSTB:
+  case OP_TST:
+    return alu_bits(a);
+  case OP_CLRA:
+  case OP_CLRB:
+  case OP_CLR:
+    return alu_bits(bits_of(0));
+  default:
+    break;
+  }
+
+  if (!read || (ins->write & MEM)) {
+    return unknown;
   }
 
   Value rhs = read == (A | B)
       ? *value_of(regs, REG_B)
       : byte_value(regs, line);
   Bits b = rhs.bits;
-  bool same = lhs->regs & rhs.regs;
+  bool same = lhs.regs & rhs.regs;
 
   switch (line->op) {
   case OP_ADDA:
@@ -2396,7 +2418,7 @@ static int execute(Registers *regs, const Line *line)
 
   AluResult alu = line->op == OP_CPX
       ? cpx_alu(&before, line)
-      : accumulator_alu(&before, line);
+      : byte_alu(&before, line);
   if (writes & A) {
     record_bits(regs, REG_A, alu.bits);
   }
@@ -2435,6 +2457,27 @@ static int execute(Registers *regs, const Line *line)
   nz &= A | B | X | S;
   regs->n_regs = (writes & N) ? nz : before.n_regs & ~changes;
   regs->z_regs = (writes & Z) ? nz : before.z_regs & ~changes;
+  if (line->op == OP_TST) {
+    Value v = byte_value(&before, line);
+    if (v.regs) {
+      if (v.regs & REG_A) {
+        regs->n_regs |= A;
+        regs->z_regs |= A;
+      }
+      if (v.regs & REG_B) {
+        regs->n_regs |= B;
+        regs->z_regs |= B;
+      }
+      if (v.regs & REG_XH) {
+        regs->n_regs |= X;
+      }
+      if (zero_test(&v) ==
+          (zero_test(value_of(regs, REG_XH)) |
+           zero_test(value_of(regs, REG_XL)))) {
+        regs->z_regs |= X;
+      }
+    }
+  }
 
   regs->clear_flags = (before.clear_flags & ~writes) | clear;
   regs->set_flags = (before.set_flags & ~writes) | set;
@@ -2621,7 +2664,7 @@ static void record_bit_test(Registers *regs, const Line *cmp)
                  (regs->set_flags & N) ? 0x80 : 0};
     record_bits(regs, reg, sign);
   }
-  AluResult r = accumulator_alu(regs, cmp);
+  AluResult r = byte_alu(regs, cmp);
   regs->clear_flags |= r.clear & NZV;
   regs->set_flags |= r.set & NZV;
 }
@@ -2781,7 +2824,7 @@ static bool record_compare(Registers *regs, Opcode op, const Line *cmp)
 
   AluResult r = cmp->op == OP_CPX
       ? cpx_alu(regs, cmp)
-      : accumulator_alu(regs, cmp);
+      : byte_alu(regs, cmp);
   int mask = instructions[cmp->op].write & CCR;
   regs->clear_flags |= r.clear & mask;
   regs->set_flags |= r.set & mask;
