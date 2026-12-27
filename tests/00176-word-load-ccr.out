@@ -1,0 +1,121 @@
+	; Immediate LDX/LDS: N, Z, V and C.
+	sec
+	sev
+	ldx	#$8000
+	rts
+
+	clc
+	sev
+	lds	#0
+	rts
+
+	lds	#$8000
+	rts
+
+	; Known bytes.
+	clra
+	staa	ptr
+	staa	ptr+1
+	ldx	ptr
+	lds	ptr
+	rts
+
+	; XH bit 7 = 1.
+	oraa	#$80
+	staa	ptr
+	ldx	ptr
+	lds	ptr
+	rts
+
+	; XH = 0, XL unknown.
+	clra
+	staa	ptr
+	ldx	ptr
+	jeq	unknown
+	lds	ptr
+	jeq	unknown
+	rts
+
+	; XL bit 0 = 1, XH unknown.
+	orab	#1
+	stab	ptr+1
+	ldx	ptr
+	jmi	unknown
+	lds	ptr
+	rts
+
+	; LDX 0,X: X = $8000, not [new X].
+	ldaa	#$80
+	staa	0,x
+	clrb
+	stab	1,x
+	ldx	0,x
+	cpx	#$8000
+	ldaa	0,x
+	jpl	unknown
+	ldx	0,x
+	bra	unknown
+
+	; Indexed zero loads.
+	clra
+	staa	0,x
+	staa	1,x
+	ldx	0,x
+	rts
+
+	clra
+	staa	0,x
+	staa	1,x
+	lds	0,x
+	rts
+
+	; Indexed LDX with partial bits.
+	oraa	#$80
+	staa	2,x
+	ldx	2,x
+	rts
+
+	; Indexed LDS with partial bits.
+	orab	#1
+	stab	1,x
+	lds	0,x
+	jmi	unknown
+	rts
+
+	; LDS through old X; discard SP-relative expressions.
+	tsx
+	ldaa	#$80
+	staa	0,x
+	clrb
+	stab	1,x
+	lds	0,x
+	tsx
+	stx	result
+	rts
+
+	; X == SP after LDS ptr.
+	ldx	ptr
+	lds	ptr
+	inx
+	stx	result
+	rts
+
+	; CPX: N/V from high-byte subtraction, Z from both bytes.
+	sec
+	ldx	#$8000
+	cpx	#$7fff
+	rts
+
+	ldx	#$1200
+	cpx	#$1201
+	rts
+
+	ldx	#$1234
+	cpx	#$1234
+	rts
+
+	staa	error
+	rts
+unknown:
+	stab	result
+	rts

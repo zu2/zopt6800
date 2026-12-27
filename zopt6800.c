@@ -1614,6 +1614,23 @@ static Value byte_value(const Registers *regs, const Line *line)
   return v;
 }
 
+static void word_value(const Registers *regs, const Line *line, Value word[2])
+{
+  if (line->mode == IMMEDIATE) {
+    WordExpr expr;
+    if (parse_imm16(line, &expr)) {
+      add_byte_expr(&word[0], high_byte(expr));
+      add_byte_expr(&word[1], low_byte(expr));
+    }
+  } else {
+    Address addr;
+    if (parse_location(line, &addr)) {
+      word[0] = location_value(regs, addr);
+      word[1] = location_value(regs, next_byte(addr));
+    }
+  }
+}
+
 static bool x_matches_location(const Registers *regs, const Line *line)
 {
   Address addr;
@@ -1963,6 +1980,12 @@ static AluResult alu_bits(Bits bits)
   return r;
 }
 
+static AluResult word_flags(AluResult h, AluResult l)
+{
+  return (AluResult){.clear = (h.clear & (N | V)) | ((h.clear | l.clear) & Z),
+                     .set = (h.set & (N | V)) | (h.set & l.set & Z)};
+}
+
 static AluResult alu_result(int value, int flags)
 {
   AluResult r = alu_bits(bits_of(value));
@@ -2246,33 +2269,15 @@ static AluResult compare_byte(const Value *lhs, const Value *rhs)
   return sub8(lhs->bits, rhs->bits, 0);
 }
 
-static void cpx_operand(const Registers *regs, const Line *line, Value rhs[2])
-{
-  if (line->mode == IMMEDIATE) {
-    WordExpr word;
-    if (parse_imm16(line, &word)) {
-      add_byte_expr(&rhs[0], high_byte(word));
-      add_byte_expr(&rhs[1], low_byte(word));
-    }
-  } else {
-    Address addr;
-    if (parse_location(line, &addr)) {
-      rhs[0] = location_value(regs, addr);
-      rhs[1] = location_value(regs, next_byte(addr));
-    }
-  }
-}
-
 static AluResult cpx_alu(const Registers *regs, const Line *line)
 {
   Value rhs[2] = {0};
-  cpx_operand(regs, line, rhs);
+  word_value(regs, line, rhs);
 
   // MC6800: N/V from XH - operand high, Z from both bytes.
   AluResult h = compare_byte(value_of(regs, REG_XH), &rhs[0]);
   AluResult l = compare_byte(value_of(regs, REG_XL), &rhs[1]);
-  return (AluResult){.clear = (h.clear & (N | V)) | ((h.clear | l.clear) & Z),
-                     .set = (h.set & (N | V)) | (h.set & l.set & Z)};
+  return word_flags(h, l);
 }
 
 // Z tests both X bytes, or one byte if the other is zero.
@@ -2308,10 +2313,9 @@ static void record_nz(Registers *regs)
     }
   }
   if (regs->z_x) {
-    AluResult r = alu_bits(h->bits);
-    AluResult low = alu_bits(l->bits);
-    regs->conditions.clear |= (r.clear | low.clear) & Z;
-    regs->conditions.set |= r.set & low.set & Z;
+    AluResult r = word_flags(alu_bits(h->bits), alu_bits(l->bits));
+    regs->conditions.clear |= r.clear & Z;
+    regs->conditions.set |= r.set & Z;
   }
   if (same_nz) {
     if (regs->conditions.set & N) {
@@ -2517,12 +2521,17 @@ static int execute(Registers *regs, const Line *line)
     invalidate_sp(regs);
     record_x_sp_offset(regs, 1);
     break;
-  case OP_LDS:
+  case OP_LDS: {
+    Value word[2] = {0};
+    word_value(&before, line, word);
+    alu = word_flags(alu_bits(word[0].bits), alu_bits(word[1].bits));
+
     invalidate_sp(regs);
     if (x_matches_location(&before, line)) {
       record_x_sp_offset(regs, 0);
     }
     break;
+  }
   case OP_ADCA:
   case OP_SBCA:
     record_word_arithmetic(regs, line);
@@ -2581,9 +2590,14 @@ static int execute(Registers *regs, const Line *line)
     record_byte(regs, REG_B, line);
     break;
   case OP_LDX:
-    // LDX 0,X reads through the old X.
     if (line->mode != INDEXED) {
       record_x(regs, line);
+    } else {
+      // Indexed locations refer to old X.
+      Value word[2] = {0};
+      word_value(&before, line, word);
+      record_bits(mutable_value(regs, REG_XH), word[0].bits);
+      record_bits(mutable_value(regs, REG_XL), word[1].bits);
     }
     break;
   default:
@@ -2977,7 +2991,7 @@ static bool record_compare(Registers *regs)
     break;
   case OP_CPX: {
     Value word[2] = {0};
-    cpx_operand(regs, cmp, word);
+    word_value(regs, cmp, word);
     AluResult low = compare_byte(value_of(regs, REG_XL), &word[1]);
     // CPX: N/V compare XH, Z compares XH:XL.
     if (!(low.set & Z)) {
