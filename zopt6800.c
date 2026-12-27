@@ -2197,16 +2197,44 @@ static AluResult cpx_alu(const Registers *regs, const Line *line)
                      .set = (h.set & (N | V)) | (h.set & l.set & Z)};
 }
 
+// Ignore bytes already known to be zero.
+static int zero_test(const Value *v)
+{
+  return number_of(v->bits) == 0 ? 0 : v->regs;
+}
+
 static void record_nz(Registers *regs)
 {
+  const Value *a = value_of(regs, REG_A);
+  const Value *b = value_of(regs, REG_B);
+  const Value *h = value_of(regs, REG_XH);
+  const Value *l = value_of(regs, REG_XL);
+
   const int masks[] = {A, B, X};
-  const int ids[] = {REG_A, REG_B, REG_XH};
+  const Value *values[] = {a, b, h};
+  const int zeros[] = {
+    zero_test(a),
+    zero_test(b),
+    zero_test(h) | zero_test(l),
+  };
+
   for (int i = 0; i < 3; i++) {
-    AluResult r = alu_bits(value_of(regs, ids[i])->bits);
+    for (int j = 0; j < 3; j++) {
+      if ((regs->n_regs & masks[j]) && values[i] == values[j]) {
+        regs->n_regs |= masks[i];
+      }
+      if ((regs->z_regs & masks[j]) && zeros[i] == zeros[j]) {
+        regs->z_regs |= masks[i];
+      }
+    }
+  }
+
+  for (int i = 0; i < 3; i++) {
+    AluResult r = alu_bits(values[i]->bits);
     if (masks[i] == X) {
-      AluResult l = alu_bits(value_of(regs, REG_XL)->bits);
-      r.clear |= l.clear & Z;
-      r.set &= l.set | ~Z;
+      AluResult low = alu_bits(l->bits);
+      r.clear |= low.clear & Z;
+      r.set &= low.set | ~Z;
     }
     int mask = ((regs->n_regs & masks[i]) ? N : 0)
              | ((regs->z_regs & masks[i]) ? Z : 0);
