@@ -1835,11 +1835,53 @@ static void record_x_sp_offset(Registers *regs, int offset)
 
 typedef struct {
   int value;  // -1 if unknown
-  int flags;
+  int clear;
+  int set;
 } AluResult;
+
+static AluResult alu_result(int value, int flags)
+{
+  if (value & 0x80) {
+    flags |= N;
+  }
+  if (value == 0) {
+    flags |= Z;
+  }
+  return (AluResult){value, HNZVC & ~flags, flags};
+}
+
+static AluResult merge_alu(AluResult a, AluResult b)
+{
+  return (AluResult){a.value == b.value ? a.value : -1,
+                     a.clear & b.clear, a.set & b.set};
+}
 
 static AluResult add8(int a, int b, int carry)
 {
+  if (carry < 0) {
+    return merge_alu(add8(a, b, 0), add8(a, b, 1));
+  }
+  if (a < 0 || b < 0) {
+    AluResult r = {.value = -1};
+    int k = a >= 0 ? a : b;
+    if (k >= 0) {
+      int sum = k + carry;
+      int half = (k & 15) + carry;
+      if (sum == 0) {
+        r.clear |= C | V;
+      } else if (sum == 256) {
+        r.set |= C;
+        r.clear |= V;
+      }
+      if (half == 0) {
+        r.clear |= H;
+      } else if (half == 16) {
+        r.set |= H;
+      }
+    }
+    return r;
+  }
+
   int sum = a + b + carry;
   uint8_t r = sum;
   int flags = 0;
@@ -1852,11 +1894,25 @@ static AluResult add8(int a, int b, int carry)
   if (sum > 255) {
     flags |= C;
   }
-  return (AluResult){r, flags};
+  return alu_result(r, flags);
 }
 
 static AluResult sub8(int a, int b, int borrow)
 {
+  if (borrow < 0) {
+    return merge_alu(sub8(a, b, 0), sub8(a, b, 1));
+  }
+  if (a < 0 || b < 0) {
+    AluResult r = {.value = -1};
+    if (!borrow && (b == 0 || a == 255)) {
+      r.clear |= C | V;
+    } else if (borrow && (b == 255 || a == 0)) {
+      r.set |= C;
+      r.clear |= V;
+    }
+    return r;
+  }
+
   uint8_t r = a - b - borrow;
   int flags = 0;
   if ((a ^ b) & (a ^ r) & 0x80) {
@@ -1865,7 +1921,24 @@ static AluResult sub8(int a, int b, int borrow)
   if (a < b + borrow) {
     flags |= C;
   }
-  return (AluResult){r, flags};
+  return alu_result(r, flags);
+}
+
+static AluResult shift_right8(int a, int high)
+{
+  if (high < 0) {
+    return merge_alu(shift_right8(a, 0), shift_right8(a, 1));
+  }
+  if (a < 0) {
+    return high ? (AluResult){.value = -1, .clear = Z, .set = N}
+                : (AluResult){.value = -1, .clear = N};
+  }
+  int r = (a >> 1) | (high << 7);
+  int flags = (a & 1) ? C : 0;
+  if (high != (a & 1)) {
+    flags |= V;
+  }
+  return alu_result(r, flags);
 }
 
 static AluResult accumulator_alu(const Registers *regs, const Line *line)
@@ -1880,17 +1953,10 @@ static AluResult accumulator_alu(const Registers *regs, const Line *line)
   int a = lhs->value_known ? lhs->value : -1;
   int carry = 0;
   if (ins->read & C) {
-    if (!((regs->clear_flags | regs->set_flags) & C)) {
-      return unknown;
-    }
-    carry = !!(regs->set_flags & C);
+    carry = (regs->set_flags & C) ? 1 : (regs->clear_flags & C) ? 0 : -1;
   }
 
   if (line->mode == INHERENT && read != (A | B)) {
-    if (a < 0) {
-      return unknown;
-    }
-
     switch (line->op) {
     case OP_INCA:
     case OP_INCB:
@@ -1903,30 +1969,24 @@ static AluResult accumulator_alu(const Registers *regs, const Line *line)
       return sub8(0, a, 0);
     case OP_COMA:
     case OP_COMB:
-      return (AluResult){.value = a ^ 255};
+      return a >= 0 ? alu_result(a ^ 255, 0) : unknown;
     case OP_ASLA:
     case OP_ASLB:
     case OP_ROLA:
     case OP_ROLB:
+      if (a < 0 && carry == 1) {
+        return (AluResult){.value = -1, .clear = Z};
+      }
       return add8(a, a, carry);
     case OP_LSRA:
     case OP_LSRB:
+      return shift_right8(a, 0);
     case OP_ASRA:
     case OP_ASRB:
+      return a >= 0 ? shift_right8(a, a >> 7) : unknown;
     case OP_RORA:
-    case OP_RORB: {
-      int r = a >> 1;
-      if (line->op == OP_ASRA || line->op == OP_ASRB) {
-        r |= a & 0x80;
-      } else {
-        r |= carry << 7;
-      }
-      int flags = (a & 1) ? C : 0;
-      if (!!(r & 0x80) != !!(a & 1)) {
-        flags |= V;
-      }
-      return (AluResult){r, flags};
-    }
+    case OP_RORB:
+      return shift_right8(a, carry);
     default:
       return unknown;
     }
@@ -1945,7 +2005,7 @@ static AluResult accumulator_alu(const Registers *regs, const Line *line)
   case OP_ADCA:
   case OP_ADCB:
   case OP_ABA:
-    return known ? add8(a, b, carry) : unknown;
+    return add8(a, b, carry);
   case OP_SUBA:
   case OP_SUBB:
   case OP_CMPA:
@@ -1957,72 +2017,86 @@ static AluResult accumulator_alu(const Registers *regs, const Line *line)
     if (same) {
       return sub8(0, 0, carry);
     }
-    return known ? sub8(a, b, carry) : unknown;
+    return sub8(a, b, carry);
   case OP_ANDA:
   case OP_ANDB:
   case OP_BITA:
   case OP_BITB:
     if (a == 0 || b == 0) {
-      return (AluResult){.value = 0};
+      return alu_result(0, 0);
     }
-    return known ? (AluResult){.value = a & b} : unknown;
+    if (known) {
+      return alu_result(a & b, 0);
+    }
+    if ((a >= 0 && a < 128) || (b >= 0 && b < 128)) {
+      return (AluResult){.value = -1, .clear = N};
+    }
+    return unknown;
   case OP_ORAA:
   case OP_ORAB:
     if (a == 255 || b == 255) {
-      return (AluResult){.value = 255};
+      return alu_result(255, 0);
     }
-    return known ? (AluResult){.value = a | b} : unknown;
+    if (known) {
+      return alu_result(a | b, 0);
+    }
+    if (a >= 128 || b >= 128) {
+      return (AluResult){.value = -1, .clear = Z, .set = N};
+    }
+    if (a > 0 || b > 0) {
+      return (AluResult){.value = -1, .clear = Z};
+    }
+    return unknown;
   case OP_EORA:
   case OP_EORB:
     if (same) {
-      return (AluResult){.value = 0};
+      return alu_result(0, 0);
     }
-    return known ? (AluResult){.value = a ^ b} : unknown;
+    return known ? alu_result(a ^ b, 0) : unknown;
   default:
     return unknown;
   }
 }
 
-static bool word_value(const Registers *regs, const Line *line, WordExpr *word)
+static AluResult compare_byte(const Value *lhs, const Value *rhs)
 {
-  if (line->mode == IMMEDIATE) {
-    return parse_imm16(line, word);
+  if ((lhs->regs & rhs->regs)
+      || (rhs->expr.part != BYTE_NONE && same_byte_expr(lhs->expr, rhs->expr))) {
+    return sub8(0, 0, 0);
   }
-  Address addr;
-  if (!parse_location(line, &addr)) {
-    return false;
-  }
-  int h = find_location(regs, addr);
-  int l = find_location(regs, next_byte(addr));
-  return h >= 0 && l >= 0
-      && get_word_expr(&regs->values[h], &regs->values[l], word);
+  return sub8(lhs->value_known ? lhs->value : -1,
+              rhs->value_known ? rhs->value : -1, 0);
 }
 
-static bool cpx_flags(const Registers *regs, const Line *line, int *flags)
+static AluResult cpx_alu(const Registers *regs, const Line *line)
 {
-  if (x_matches_location(regs, line)) {
-    *flags = Z;
-    return true;
-  }
-
-  WordExpr lhs, rhs;
-  if (!get_word_expr(value_of(regs, REG_XH), value_of(regs, REG_XL), &lhs)
-      || !word_value(regs, line, &rhs)) {
-    return false;
-  }
-  if (same_word_expr(lhs, rhs)) {
-    *flags = Z;
-    return true;
-  }
-  if (lhs.base != BASE_NONE || rhs.base != BASE_NONE) {
-    return false;
+  Value rhs[2] = {0};
+  if (line->mode == IMMEDIATE) {
+    WordExpr word;
+    if (parse_imm16(line, &word)) {
+      add_byte_expr(&rhs[0], high_byte(word));
+      add_byte_expr(&rhs[1], low_byte(word));
+    }
+  } else {
+    Address addr;
+    if (parse_location(line, &addr)) {
+      int h = find_location(regs, addr);
+      int l = find_location(regs, next_byte(addr));
+      if (h >= 0) {
+        rhs[0] = regs->values[h];
+      }
+      if (l >= 0) {
+        rhs[1] = regs->values[l];
+      }
+    }
   }
 
   // MC6800: N/V from XH - operand high, Z from both bytes.
-  AluResult high = sub8(lhs.value >> 8, rhs.value >> 8, 0);
-  *flags = (high.flags & V) | ((high.value & 0x80) ? N : 0)
-         | ((lhs.value == rhs.value) ? Z : 0);
-  return true;
+  AluResult h = compare_byte(value_of(regs, REG_XH), &rhs[0]);
+  AluResult l = compare_byte(value_of(regs, REG_XL), &rhs[1]);
+  return (AluResult){.value = -1,
+                     .clear = (h.clear & (N | V)) | ((h.clear | l.clear) & Z),
+                     .set = (h.set & (N | V)) | (h.set & l.set & Z)};
 }
 
 static int execute(Registers *regs, const Line *line)
@@ -2155,7 +2229,9 @@ static int execute(Registers *regs, const Line *line)
     break;
   }
 
-  AluResult alu = accumulator_alu(&before, line);
+  AluResult alu = line->op == OP_CPX
+      ? cpx_alu(&before, line)
+      : accumulator_alu(&before, line);
   if (alu.value >= 0) {
     if (writes & A) {
       record_number(regs, REG_A, alu.value);
@@ -2163,17 +2239,10 @@ static int execute(Registers *regs, const Line *line)
     if (writes & B) {
       record_number(regs, REG_B, alu.value);
     }
-    int mask = writes & (H | V | C) & ~(clear | set);
-    clear |= ~alu.flags & mask;
-    set |= alu.flags & mask;
   }
-
-  int flags;
-  if (line->op == OP_CPX && cpx_flags(&before, line, &flags)) {
-    int mask = writes & CCR;
-    clear |= ~flags & mask;
-    set |= flags & mask;
-  }
+  int mask = writes & CCR & ~(clear | set);
+  clear |= alu.clear & mask;
+  set |= alu.set & mask;
 
   // Registers matching N/Z.
   int nz = writes;
@@ -2204,28 +2273,28 @@ static int execute(Registers *regs, const Line *line)
   regs->n_regs = (writes & N) ? nz : before.n_regs & ~changes;
   regs->z_regs = (writes & Z) ? nz : before.z_regs & ~changes;
 
-  // N/Z from ALU or register values.
-  int value = alu.value;
-  int sign = 0x80;
-  if (value < 0 && (nz & (A | B))) {
+  // N/Z from register values.
+  mask = writes & (N | Z) & ~(clear | set);
+  if (nz & (A | B)) {
     const Value *v = value_of(regs, (nz & A) ? REG_A : REG_B);
     if (v->value_known) {
-      value = v->value;
+      int flags = ((v->value & 0x80) ? N : 0) | ((v->value == 0) ? Z : 0);
+      clear |= ~flags & mask;
+      set |= flags & mask;
     }
-  } else if (value < 0 && (nz & X)) {
-    WordExpr word;
-    if (get_word_expr(value_of(regs, REG_XH),
-                      value_of(regs, REG_XL), &word)
-        && word.base == BASE_NONE) {
-      value = word.value;
-      sign = 0x8000;
+  } else if (nz & X) {
+    const Value *h = value_of(regs, REG_XH);
+    const Value *l = value_of(regs, REG_XL);
+    if (h->value_known) {
+      int flags = (h->value & 0x80) ? N : 0;
+      clear |= ~flags & mask & N;
+      set |= flags & mask;
     }
-  }
-  if (value >= 0) {
-    int flags = ((value & sign) ? N : 0) | ((value == 0) ? Z : 0);
-    int mask = writes & (N | Z) & ~(clear | set);
-    clear |= ~flags & mask;
-    set |= flags & mask;
+    if ((h->value_known && h->value) || (l->value_known && l->value)) {
+      clear |= mask & Z;
+    } else if (h->value_known && l->value_known) {
+      set |= mask & Z;
+    }
   }
 
   regs->clear_flags = (before.clear_flags & ~writes) | clear;

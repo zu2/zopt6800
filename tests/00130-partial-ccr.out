@@ -1,0 +1,61 @@
+	; AND/BIT: N=0, Z unknown.
+	anda	#127
+	jeq	unknown
+	rts
+
+	sec
+	bitb	#127
+	jeq	unknown
+	rts
+
+	; Known accumulator, unknown operand.
+	ldaa	#127
+	bita	value
+	jeq	unknown
+	rts
+
+	; OR: N=1, Z=0.
+	oraa	#128
+	rts
+
+	; OR: Z=0, N unknown.
+	orab	#1
+	jmi	unknown
+	rts
+
+	; ADD/SUB #0: V=C=0.
+	adda	#0
+	jeq	unknown
+	rts
+
+	subb	#0
+	jmi	unknown
+	rts
+
+	; ADC/SBC #255 with C=1: V=0, C=1.
+	sec
+	adca	#255
+	jeq	unknown
+	rts
+
+	sec
+	sbcb	#255
+	jmi	unknown
+	rts
+
+	; ROR/ROL with C=1.
+	sec
+	rora
+	jcs	unknown
+	rts
+
+	sec
+	rolb
+	jmi	unknown
+	rts
+
+	staa	error
+	rts
+unknown:
+	stab	result
+	rts

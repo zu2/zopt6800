@@ -1,0 +1,71 @@
+	; XH=128, XL unknown: high-byte subtraction overflows.
+	ldaa	#128
+	staa	ptr
+	ldx	ptr
+	sec
+	cpx	#256
+	rts
+
+	; XH=128, XL unknown: equal high bytes.
+	ldaa	#128
+	staa	ptr
+	ldx	ptr
+	cpx	#32768
+	jeq	unknown
+	rts
+
+	; XH unknown, XL=1: unequal low bytes.
+	ldab	#1
+	stab	ptr+1
+	ldx	ptr
+	cpx	#32768
+	jmi	unknown
+	jvs	unknown
+	rts
+
+	; XH unknown, XL=1: equal low bytes.
+	ldab	#1
+	stab	ptr+1
+	ldx	ptr
+	cpx	#32769
+	jeq	unknown
+	jmi	unknown
+	jvs	unknown
+	rts
+
+	; Memory operand: only high byte matches.
+	ldx	ptr
+	stab	ptr+1
+	cpx	ptr
+	jeq	unknown
+	rts
+
+	; Memory operand: only low byte differs.
+	ldab	#1
+	stab	ptr+1
+	ldx	ptr
+	incb
+	stab	ptr+1
+	cpx	ptr
+	rts
+
+	; LDX/STX: high known, low unknown.
+	ldaa	#128
+	staa	ptr
+	ldx	ptr
+	stx	result
+	rts
+
+	; LDX/STX: low nonzero, high unknown.
+	ldab	#1
+	stab	ptr+1
+	ldx	ptr
+	jmi	unknown
+	stx	result
+	rts
+
+	staa	error
+	rts
+unknown:
+	stab	result
+	rts

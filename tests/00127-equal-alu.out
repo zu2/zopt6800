@@ -43,7 +43,6 @@
 	; SBC: unknown C.
 	ldaa	value
 	sbca	value
-	jvs	unknown
 	jeq	unknown
 	rts
 
