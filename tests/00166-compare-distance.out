@@ -1,0 +1,76 @@
+	; The operands and CCR survive INS.
+	cmpa	#5
+	ins
+	bne	L1
+	staa	result
+L1:
+	rts
+
+	cmpb	#6
+	nop
+	bne	L2
+	stab	result
+L2:
+	rts
+
+	cba
+	ins
+	bne	L3
+	stab	result
+L3:
+	rts
+
+	; Compare against a memory byte.
+	ldaa	#127
+	cmpa	value
+	ins
+	bcc	L4
+	ldab	value
+L4:
+	rts
+
+	; CPX: equality and signed high-byte comparison.
+	cpx	#$1234
+	ins
+	bne	L5
+	stx	result
+L5:
+	rts
+
+	ldx	#0
+	cpx	ptr
+	ins
+	bge	L6
+	ldab	ptr
+L6:
+	rts
+
+	; BIT: Z and N describe the original operands.
+	ldaa	#128
+	bita	value
+	ins
+	beq	L7
+	ldab	value
+L7:
+	rts
+
+	bitb	#128
+	nop
+	bpl	L8
+	tstb
+L8:
+	rts
+
+	; A second branch still refers to the comparison.
+	cmpa	#10
+	bcs	L9
+	beq	L10
+	rts
+L9:
+	rts
+L10:
+	staa	result
+	rts
+
+	staa	error
+	rts
