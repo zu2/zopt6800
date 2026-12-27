@@ -1,3 +1,4 @@
+#include <assert.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -274,36 +275,75 @@ static Opcode xor_branch_conditions(Opcode lhs, Opcode rhs)
   return INVALID_OPCODE;
 }
 
-// Simplify the odd-numbered branch condition first.
-static Opcode simplify_condition(Opcode op, int clear, int set)
+unsigned branch_bit(Opcode op)
 {
+  assert(op >= OP_BHI && op <= OP_BLE);
+  return 1u << (op - OP_BHI);
+}
+
+unsigned known_conditions(const Conditions *c)
+{
+  unsigned known = c->branches;
+  for (Opcode op = OP_BCC; op <= OP_BPL; op += 2) {
+    int flag = instructions[op].read;
+    if (c->clear & flag) {
+      known |= branch_bit(op);
+    }
+    if (c->set & flag) {
+      known |= branch_bit(invert_branch(op));
+    }
+  }
+  return known;
+}
+
+unsigned keep_branches(unsigned known, int keeps)
+{
+  for (Opcode op = OP_BHI; op <= OP_BLE; op++) {
+    if (instructions[op].read & ~keeps) {
+      known &= ~branch_bit(op);
+    }
+  }
+  return known;
+}
+
+void keep_conditions(Conditions *c, int keeps)
+{
+  c->clear &= keeps;
+  c->set &= keeps;
+  c->branches = keep_branches(c->branches, keeps);
+}
+
+// Simplify the odd-numbered branch condition first.
+static Opcode simplify_condition(Opcode op, unsigned known)
+{
+  if (known & branch_bit(op)) {
+    return OP_BRA;
+  }
+  if (known & branch_bit(invert_branch(op))) {
+    return OP_NONE;
+  }
+
   Opcode result;
   switch (op) {
   case OP_BLS:
-    result = or_branch_conditions(simplify_condition(OP_BCS, clear, set),
-                                  simplify_condition(OP_BEQ, clear, set));
+    result = or_branch_conditions(simplify_condition(OP_BCS, known),
+                                  simplify_condition(OP_BEQ, known));
     break;
   case OP_BLT:
-    result = xor_branch_conditions(simplify_condition(OP_BMI, clear, set),
-                                   simplify_condition(OP_BVS, clear, set));
+    result = xor_branch_conditions(simplify_condition(OP_BMI, known),
+                                   simplify_condition(OP_BVS, known));
     break;
   case OP_BLE:
-    result = or_branch_conditions(simplify_condition(OP_BEQ, clear, set),
-                                  simplify_condition(OP_BLT, clear, set));
+    result = or_branch_conditions(simplify_condition(OP_BEQ, known),
+                                  simplify_condition(OP_BLT, known));
     break;
   default:
-    if (instructions[op].read & clear) {
-      return OP_NONE;
-    }
-    if (instructions[op].read & set) {
-      return OP_BRA;
-    }
     return op;
   }
   return result == INVALID_OPCODE ? op : result;
 }
 
-Opcode simplify_branch(Opcode op, int clear, int set)
+Opcode simplify_branch(Opcode op, unsigned known)
 {
   int col;
   const Opcode *row = find_branch(op, &col);
@@ -311,11 +351,73 @@ Opcode simplify_branch(Opcode op, int clear, int set)
     return op;
   }
 
-  Opcode result = simplify_condition(row[1], clear, set);
+  Opcode result = simplify_condition(row[1], known);
   if (!(col & 1)) {
     result = invert_branch(result);
   }
   return col & 2 ? to_long_branch(result) : result;
+}
+
+// Test each condition against all other known conditions.
+static bool consistent_conditions(unsigned known)
+{
+  for (Opcode op = OP_BHI; op <= OP_BLE; op++) {
+    unsigned bit = branch_bit(op);
+    if ((known & bit)
+        && simplify_branch(op, known & ~bit) == OP_NONE) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool record_conditions(Conditions *c, unsigned known)
+{
+  known |= known_conditions(c);
+  if (c->clear & c->set) {
+    return false;
+  }
+  if (!known) {
+    return true;
+  }
+  if (!consistent_conditions(known)) {
+    return false;
+  }
+
+  unsigned before;
+  do {
+    before = known;
+    for (Opcode op = OP_BHI; op <= OP_BLE; op += 2) {
+      unsigned a = branch_bit(op);
+      unsigned b = branch_bit(invert_branch(op));
+      if (known & (a | b)) {
+        continue;
+      }
+      if (!consistent_conditions(known | a)) {
+        known |= b;
+      } else if (!consistent_conditions(known | b)) {
+        known |= a;
+      }
+    }
+    if (!consistent_conditions(known)) {
+      return false;
+    }
+  } while (known != before);
+
+  for (Opcode op = OP_BCC; op <= OP_BPL; op += 2) {
+    unsigned a = branch_bit(op);
+    unsigned b = branch_bit(invert_branch(op));
+    int flag = instructions[op].read;
+    if (known & a) {
+      c->clear |= flag;
+    }
+    if (known & b) {
+      c->set |= flag;
+    }
+    known &= ~(a | b);
+  }
+  c->branches = known;
+  return true;
 }
 
 Opcode lookup_opcode(const char *name)

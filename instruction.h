@@ -1,6 +1,8 @@
 #ifndef INSTRUCTION_H
 #define INSTRUCTION_H
 
+#include <stdbool.h>
+
 typedef enum {
   INVALID_OPCODE = -1,
   OP_NONE = 0,
@@ -186,12 +188,22 @@ typedef struct {
   int set;    // CCR bits always set
 } Instruction;
 
+typedef struct {
+  int clear, set;
+  unsigned branches;  // BHI/BLS, BGE/BLT, BGT/BLE
+} Conditions;
+
 extern const Instruction instructions[OP_COUNT];
 Opcode invert_branch(Opcode op);
 Opcode to_short_branch(Opcode op);
 Opcode to_long_branch(Opcode op);
 Opcode or_branch_conditions(Opcode lhs, Opcode rhs);
-Opcode simplify_branch(Opcode op, int clear, int set);
+unsigned branch_bit(Opcode op);
+unsigned known_conditions(const Conditions *c);
+unsigned keep_branches(unsigned known, int keeps);
+void keep_conditions(Conditions *c, int keeps);
+bool record_conditions(Conditions *c, unsigned known);
+Opcode simplify_branch(Opcode op, unsigned known);
 Opcode lookup_opcode(const char *name);
 AddrMode address_mode(Opcode op, const char *operand);
 

@@ -120,8 +120,7 @@ typedef struct {
   Value values[MAX_VALUES];
   bool z_x;  // Z matches the zero test of both X bytes
   int s_nz;  // N/Z matching SP
-  int clear_flags;  // Flags known to be clear
-  int set_flags;    // Flags known to be set
+  Conditions conditions;
   const Line *cmp;
   int cmp_flags;  // Flags from cmp with unchanged operands
 } Registers;
@@ -2128,7 +2127,7 @@ static AluResult byte_alu(const Registers *regs, const Line *line)
   Bits a = lhs.bits;
   int carry = 0;
   if (ins->read & C) {
-    carry = (regs->set_flags & C) ? 1 : (regs->clear_flags & C) ? 0 : -1;
+    carry = (regs->conditions.set & C) ? 1 : (regs->conditions.clear & C) ? 0 : -1;
   }
 
   switch (line->op) {
@@ -2301,18 +2300,18 @@ static void record_nz(Registers *regs)
     const Value *v = &regs->values[i];
     if (value_used(v) && v->nz) {
       AluResult r = alu_bits(v->bits);
-      regs->clear_flags |= r.clear & v->nz;
-      regs->set_flags |= r.set & v->nz;
+      regs->conditions.clear |= r.clear & v->nz;
+      regs->conditions.set |= r.set & v->nz;
     }
   }
-  if ((regs->s_nz & (N | Z)) == (N | Z) && (regs->set_flags & Z)) {
-    regs->clear_flags |= N;
+  if ((regs->s_nz & (N | Z)) == (N | Z) && (regs->conditions.set & Z)) {
+    regs->conditions.clear |= N;
   }
   if (regs->z_x) {
     AluResult r = alu_bits(h->bits);
     AluResult low = alu_bits(l->bits);
-    regs->clear_flags |= (r.clear | low.clear) & Z;
-    regs->set_flags |= r.set & low.set & Z;
+    regs->conditions.clear |= (r.clear | low.clear) & Z;
+    regs->conditions.set |= r.set & low.set & Z;
   }
 }
 
@@ -2339,8 +2338,8 @@ static int unchanged_nz(const Registers *before, const Registers *regs, int chan
 
 static void restrict_nz(Registers *regs)
 {
-  Bits sign = {(regs->clear_flags & N) ? 0x80 : 0,
-               (regs->set_flags & N) ? 0x80 : 0};
+  Bits sign = {(regs->conditions.clear & N) ? 0x80 : 0,
+               (regs->conditions.set & N) ? 0x80 : 0};
   Bits zero = bits_of(0);
   for (int i = 0; i < MAX_VALUES; i++) {
     Value *v = &regs->values[i];
@@ -2350,11 +2349,11 @@ static void restrict_nz(Registers *regs)
     if (v->nz & N) {
       record_bits(v, sign);
     }
-    if (v->nz & regs->set_flags & Z) {
+    if (v->nz & regs->conditions.set & Z) {
       record_bits(v, zero);
     }
   }
-  if (regs->z_x && (regs->set_flags & Z)) {
+  if (regs->z_x && (regs->conditions.set & Z)) {
     record_bits(mutable_value(regs, REG_XH), zero);
     record_bits(mutable_value(regs, REG_XL), zero);
   }
@@ -2617,13 +2616,11 @@ static int execute(Registers *regs, const Line *line)
   }
 
   unify_numbers(regs);
-  regs->clear_flags = (before.clear_flags & ~writes) | clear;
-  regs->set_flags = (before.set_flags & ~writes) | set;
+  keep_conditions(&regs->conditions, ~writes);
+  regs->conditions.clear |= clear;
+  regs->conditions.set |= set;
   record_nz(regs);
 
-  // Exclude flags known to be unchanged.
-  changes &= ~(before.clear_flags & regs->clear_flags);
-  changes &= ~(before.set_flags & regs->set_flags);
   // TSTB / TSTB: N and Z still reflect the same B.
   if (changes & (N | Z)) {
     changes &= ~unchanged_nz(&before, regs, changes);
@@ -2737,6 +2734,17 @@ static void mark_entries(Line *head)
   }
 }
 
+static bool merge_conditions(Conditions *dst, const Conditions *src)
+{
+  bool changed = (dst->clear & ~src->clear)
+              || (dst->set & ~src->set)
+              || (dst->branches & ~src->branches);
+  dst->clear &= src->clear;
+  dst->set &= src->set;
+  dst->branches &= src->branches;
+  return changed;
+}
+
 static bool merge_registers(Line *label, const Registers *src)
 {
   Registers *regs = &label->before;
@@ -2748,6 +2756,7 @@ static bool merge_registers(Line *label, const Registers *src)
     return true;
   }
   bool changed = merge_values(regs, src);
+  changed |= merge_conditions(&regs->conditions, &src->conditions);
   int cmp_flags = regs->cmp == src->cmp ? regs->cmp_flags & src->cmp_flags : 0;
   if (regs->cmp_flags != cmp_flags) {
     regs->cmp_flags = cmp_flags;
@@ -2756,12 +2765,9 @@ static bool merge_registers(Line *label, const Registers *src)
     }
     changed = true;
   }
-  if ((regs->z_x && !src->z_x) || (regs->s_nz & ~src->s_nz)
-      || (regs->clear_flags & ~src->clear_flags) || (regs->set_flags & ~src->set_flags)) {
+  if ((regs->z_x && !src->z_x) || (regs->s_nz & ~src->s_nz)) {
     regs->z_x &= src->z_x;
     regs->s_nz &= src->s_nz;
-    regs->clear_flags &= src->clear_flags;
-    regs->set_flags &= src->set_flags;
     changed = true;
   }
   return changed;
@@ -2791,7 +2797,7 @@ static void record_equal(Registers *regs)
     return;
   }
 
-  regs->clear_flags |= regs->cmp_flags & (N | V | C);
+  regs->conditions.clear |= regs->cmp_flags & (N | V | C);
 }
 
 // Record bits in a snapshot of the operand.
@@ -2812,8 +2818,8 @@ static void record_bit_test(Registers *regs)
   }
   Value *a = mutable_value(regs, cmp->op == OP_BITA ? REG_A : REG_B);
   Value b = byte_value(regs, cmp);
-  int clear = regs->clear_flags & regs->cmp_flags;
-  int set = regs->set_flags & regs->cmp_flags;
+  int clear = regs->conditions.clear & regs->cmp_flags;
+  int set = regs->conditions.set & regs->cmp_flags;
   if (set & Z) {
     record_bits(a, (Bits){.clear = b.bits.set});
     record_bits(&b, (Bits){.clear = a->bits.set});
@@ -2837,8 +2843,8 @@ static void record_bit_test(Registers *regs)
   }
   record_operand(regs, &b);
   AluResult r = byte_alu(regs, cmp);
-  regs->clear_flags |= r.clear & regs->cmp_flags;
-  regs->set_flags |= r.set & regs->cmp_flags;
+  regs->conditions.clear |= r.clear & regs->cmp_flags;
+  regs->conditions.set |= r.set & regs->cmp_flags;
 }
 
 // Restrict a <= b (strict: a < b).
@@ -2909,45 +2915,15 @@ static bool record_order(Value *lhs, Value *rhs, Opcode op)
   return ok;
 }
 
-static bool record_compare(Registers *regs, Opcode op)
+static bool record_compare(Registers *regs)
 {
   const Line *cmp = regs->cmp;
   if (!cmp) {
     return true;
   }
-  op = to_short_branch(op);
-  // BLT/BGE may already have been simplified to a single flag.
-  if (op == OP_BMI || op == OP_BPL) {
-    if (!((regs->clear_flags | regs->set_flags) & V)) {
-      return true;
-    }
-    op = op == OP_BMI ? OP_BLT : OP_BGE;
-    if (regs->set_flags & V) {
-      op = invert_branch(op);
-    }
-  } else if (op == OP_BVS || op == OP_BVC) {
-    if (!((regs->clear_flags | regs->set_flags) & N)) {
-      return true;
-    }
-    op = op == OP_BVS ? OP_BLT : OP_BGE;
-    if (regs->set_flags & N) {
-      op = invert_branch(op);
-    }
-  }
-  if (instructions[op].read & ~regs->cmp_flags) {
-    return true;
-  }
-  switch (op) {
-  case OP_BCS:
-  case OP_BCC:
-  case OP_BLS:
-  case OP_BHI:
-  case OP_BLT:
-  case OP_BGE:
-  case OP_BLE:
-  case OP_BGT:
-    break;
-  default:
+
+  unsigned known = keep_branches(known_conditions(&regs->conditions), regs->cmp_flags);
+  if (!known) {
     return true;
   }
 
@@ -2964,17 +2940,16 @@ static bool record_compare(Registers *regs, Opcode op)
     rhs = *value_of(regs, REG_B);
     break;
   case OP_CPX: {
-    // CPX leaves C unchanged; N/V compare only the high byte.
-    if (op != OP_BLT && op != OP_BGE && op != OP_BLE && op != OP_BGT) {
-      return true;
-    }
     Value word[2] = {0};
     cpx_operand(regs, cmp, word);
     AluResult low = compare_byte(value_of(regs, REG_XL), &word[1]);
-    if (op == OP_BGT && !(low.set & Z)) {
-      op = OP_BGE;
-    } else if (op == OP_BLE && ((low.clear | regs->clear_flags) & Z)) {
-      op = OP_BLT;
+    // CPX: N/V compare XH, Z compares XH:XL.
+    if (!(low.set & Z)) {
+      known &= ~branch_bit(OP_BGT);
+    }
+    if ((known & branch_bit(OP_BLE))
+        && ((low.clear | regs->conditions.clear) & Z)) {
+      known |= branch_bit(OP_BLT);
     }
     lhs = mutable_value(regs, REG_XH);
     rhs = word[0];
@@ -2983,45 +2958,38 @@ static bool record_compare(Registers *regs, Opcode op)
   default:
     return true;
   }
-  if (!record_order(lhs, &rhs, op)) {
-    return false;
+  for (Opcode op = OP_BHI; op <= OP_BLE; op++) {
+    if ((known & branch_bit(op)) && !record_order(lhs, &rhs, op)) {
+      return false;
+    }
   }
   record_operand(regs, &rhs);
 
   AluResult r = cmp->op == OP_CPX
       ? cpx_alu(regs, cmp)
       : byte_alu(regs, cmp);
-  regs->clear_flags |= r.clear & regs->cmp_flags;
-  regs->set_flags |= r.set & regs->cmp_flags;
+  regs->conditions.clear |= r.clear & regs->cmp_flags;
+  regs->conditions.set |= r.set & regs->cmp_flags;
   return true;
 }
 
 static bool record_branch(Registers *regs, Opcode op)
 {
-  int read = instructions[op].read;
-  if (simplify_branch(op, regs->clear_flags, regs->set_flags) == OP_NONE) {
+  if (!record_conditions(&regs->conditions, branch_bit(to_short_branch(op)))) {
     return false;
   }
 
-  for (int flag = N; flag <= C; flag <<= 1) {
-    if (!(read & flag) || ((regs->clear_flags | regs->set_flags) & flag)) {
-      continue;
-    }
-    if (simplify_branch(op, regs->clear_flags | flag, regs->set_flags) == OP_NONE) {
-      regs->set_flags |= flag;
-    } else if (simplify_branch(op, regs->clear_flags, regs->set_flags | flag) == OP_NONE) {
-      regs->clear_flags |= flag;
-    }
-  }
-
-  if (read & regs->cmp_flags & regs->set_flags & Z) {
+  if (regs->cmp_flags & regs->conditions.set & Z) {
     record_equal(regs);
   }
   record_nz(regs);
+  if (!record_conditions(&regs->conditions, 0)) {
+    return false;
+  }
   restrict_nz(regs);
   // BIT reads A/B without changing them.
   record_bit_test(regs);
-  if (!record_compare(regs, op)) {
+  if (!record_compare(regs)) {
     return false;
   }
   for (int i = 0; i < MAX_VALUES; i++) {
@@ -3032,8 +3000,7 @@ static bool record_branch(Registers *regs, Opcode op)
   }
   unify_numbers(regs);
   record_nz(regs);
-  return !(regs->clear_flags & regs->set_flags)
-      && simplify_branch(op, regs->clear_flags, regs->set_flags) != OP_NONE;
+  return record_conditions(&regs->conditions, 0);
 }
 
 static void execute_call(Registers *regs, const Call *call)
@@ -3062,8 +3029,7 @@ static void execute_call(Registers *regs, const Call *call)
   invalidate_sp(regs);
   regs->z_x &= (keeps & (X | Z)) == (X | Z);
   regs->s_nz &= (keeps & S) ? keeps : 0;
-  regs->clear_flags &= keeps;
-  regs->set_flags &= keeps;
+  keep_conditions(&regs->conditions, keeps);
   regs->cmp = NULL;
   regs->cmp_flags = 0;
 }
@@ -3105,6 +3071,7 @@ static bool analyze_lines(Line *head)
     line->before = regs;
     if (flow == CALL) {
       execute_call(&regs, call_for_line(line));
+      reached = record_conditions(&regs.conditions, 0);
       continue;
     }
     if (flow == INTERRUPT) {
@@ -3112,6 +3079,13 @@ static bool analyze_lines(Line *head)
       continue;
     }
     line->changes = execute(&regs, line);
+    if (!record_conditions(&regs.conditions, 0)) {
+      reached = false;
+      continue;
+    }
+    // Exclude flags known to be unchanged.
+    line->changes &= ~(line->before.conditions.clear & regs.conditions.clear);
+    line->changes &= ~(line->before.conditions.set & regs.conditions.set);
 
     bool conditional = flow == BXX || flow == JXX;
     if (line->target) {
@@ -3690,7 +3664,7 @@ static bool simplify_known_branches(Program *prog)
       continue;
     }
 
-    Opcode op = simplify_branch(line->op, line->before.clear_flags, line->before.set_flags);
+    Opcode op = simplify_branch(line->op, known_conditions(&line->before.conditions));
     if (op == line->op) {
       continue;
     }

@@ -1,0 +1,2 @@
+;@call carry in none out none keeps C
+;@call nv in none out none keeps N,V

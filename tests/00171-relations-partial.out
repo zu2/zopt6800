@@ -1,0 +1,52 @@
+	; INX changes Z, not N/V.
+	bge	L1
+	rts
+L1:
+	inx
+	rts
+
+	; CLV changes V.
+	bge	L2
+	rts
+L2:
+	clv
+	jmi	unknown
+	rts
+
+	; CLC changes C, not Z.
+	bls	L3
+	rts
+L3:
+	clc
+	jeq	unknown
+	rts
+
+	; SEC does not change N/V/Z.
+	bgt	L4
+	rts
+L4:
+	sec
+	rts
+
+	; INX changes Z but BHI already implied C=0.
+	bhi	L5
+	rts
+L5:
+	inx
+	jne	unknown
+	rts
+
+	; BHI after INX implies CMPA's C=0, not CMPA's Z=0.
+	cmpa	#192
+	inx
+	bhi	L6
+	rts
+L6:
+	bita	#128
+	rts
+
+	staa	error
+	rts
+unknown:
+	stab	result
+	rts
