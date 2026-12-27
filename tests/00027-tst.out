@@ -17,7 +17,7 @@ L2:
 	rolb
 L3:
 	sec
-	ldaa	value
+	tba
 	tsta
 	jsr	func
 	ldab	value
