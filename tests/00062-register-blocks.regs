@@ -5,8 +5,8 @@
 4|nop|
 5|ldaa|#5
 6|bne|L2|A=5
-7|inca||A=5
-8|rts||A=6
+7|inca|
+8|rts|
 9|||A=5
 9|tab||A=5
 10|jmp|L3|A=5|B=5|A=B

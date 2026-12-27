@@ -2180,11 +2180,11 @@ static void record_equal(Registers *regs, const Line *cmp)
   }
 }
 
-static void record_branch(Registers *regs, Opcode op, const Line *cmp)
+static bool record_branch(Registers *regs, Opcode op, const Line *cmp)
 {
   int read = instructions[op].read;
   if (simplify_branch(op, regs->clear_flags, regs->set_flags) == OP_NONE) {
-    return;
+    return false;
   }
 
   for (int flag = N; flag <= C; flag <<= 1) {
@@ -2201,6 +2201,7 @@ static void record_branch(Registers *regs, Opcode op, const Line *cmp)
   if (read & regs->set_flags & Z) {
     record_equal(regs, cmp);
   }
+  return true;
 }
 
 static void execute_call(Registers *regs, const Call *call)
@@ -2280,13 +2281,12 @@ static bool analyze_lines(Line *head)
     bool conditional = flow == BXX || flow == JXX;
     if (line->target) {
       Registers target = regs;
-      if (conditional) {
-        record_branch(&target, line->op, line->prev);
+      if (!conditional || record_branch(&target, line->op, line->prev)) {
+        changed |= merge_registers(line->target, &target);
       }
-      changed |= merge_registers(line->target, &target);
     }
     if (conditional) {
-      record_branch(&regs, invert_branch(line->op), line->prev);
+      reached = record_branch(&regs, invert_branch(line->op), line->prev);
     }
   }
   return changed;
