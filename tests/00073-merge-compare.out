@@ -15,9 +15,8 @@ dead:
 	cmpa	#11
 	beq	live
 	suba	#11
-	bitb	#2
-	jne	fork
 	andb	#2
+	jne	fork
 	cmpa	#3
 	bne	external
 	suba	#3
@@ -36,8 +35,7 @@ entry:
 	suba	port
 	rts
 fork:
-	bne	dead
-	stab	buf
+	bra	dead
 live:
 	staa	buf
 	bra	entry

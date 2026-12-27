@@ -1,26 +1,12 @@
 	ldx	ptr
 	jeq	End
 	; test
-	jpl	End	; jump
-	jne	End
-	nop
-	jeq	L4
-	jmp	End,x
-L4:
-	jeq	L5
-	jmp	external
-L5:
-	jeq	L6
+	; jump
+	jmp	End
 	jmp	End	;@opt off
-L6:
-	jeq	L7
 	; comment
 	jmp	End
-L7:
-	jeq	L8
-	jmp	End
 	.byte	0
-L8:
 	;@opt off
 	jeq	L9
 	jmp	End

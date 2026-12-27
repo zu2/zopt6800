@@ -9,15 +9,4 @@ L1:
 	bra	L1
 L2:
 	tsx
-	beq	L3
-	bmi	L3
-	psha
-	tsx
-L3:
-	beq	L4
-	ldx	_q
-	bne	L4
-	psha
-L4:
-	tsx
 	rts

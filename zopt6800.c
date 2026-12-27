@@ -2180,6 +2180,29 @@ static void record_equal(Registers *regs, const Line *cmp)
   }
 }
 
+static void record_branch(Registers *regs, Opcode op, const Line *cmp)
+{
+  int read = instructions[op].read;
+  if (simplify_branch(op, regs->clear_flags, regs->set_flags) == OP_NONE) {
+    return;
+  }
+
+  for (int flag = N; flag <= C; flag <<= 1) {
+    if (!(read & flag) || ((regs->clear_flags | regs->set_flags) & flag)) {
+      continue;
+    }
+    if (simplify_branch(op, regs->clear_flags | flag, regs->set_flags) == OP_NONE) {
+      regs->set_flags |= flag;
+    } else if (simplify_branch(op, regs->clear_flags, regs->set_flags | flag) == OP_NONE) {
+      regs->clear_flags |= flag;
+    }
+  }
+
+  if (read & regs->set_flags & Z) {
+    record_equal(regs, cmp);
+  }
+}
+
 static void execute_call(Registers *regs, const Call *call)
 {
   int keeps = call ? call->keeps : 0;
@@ -2254,15 +2277,16 @@ static bool analyze_lines(Line *head)
     }
     line->changes = execute(&regs, line);
 
+    bool conditional = flow == BXX || flow == JXX;
     if (line->target) {
       Registers target = regs;
-      if (line->op == OP_BEQ || line->op == OP_JEQ) {
-        record_equal(&target, line->prev);
+      if (conditional) {
+        record_branch(&target, line->op, line->prev);
       }
       changed |= merge_registers(line->target, &target);
     }
-    if (line->op == OP_BNE || line->op == OP_JNE) {
-      record_equal(&regs, line->prev);
+    if (conditional) {
+      record_branch(&regs, invert_branch(line->op), line->prev);
     }
   }
   return changed;

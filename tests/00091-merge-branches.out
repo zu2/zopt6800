@@ -1,24 +1,9 @@
 	cmpb	#10
 	bls	End
 	nop
-	jle	End
+	jlt	End
 	nop
-	jhi	End
-	nop
-	bgt	End
-	nop
-	bne	End
-	nop
-	bcs	End
-	bhi	End
-	nop
-	nop
-	bls	B
-	nop
-B:
-	nop
-	bcc	C
-	jcs	End
+	jmp	End
 	.byte	0
 C:
 	nop

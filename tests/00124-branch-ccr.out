@@ -1,0 +1,103 @@
+	; Z on both paths; CMPA equality still records A.
+	cmpa	#7
+	beq	L1
+	ins
+	staa	buf
+	rts
+L1:
+	ins
+	staa	buf
+	rts
+
+	; C on both paths; INCA preserves C.
+	jcs	L3
+	inca
+	staa	buf
+	rts
+L3:
+	inca
+	staa	buf
+	rts
+
+	; N on both paths.
+	bpl	L5
+	ins
+	staa	buf
+	rts
+L5:
+	ins
+	staa	buf
+	rts
+
+	; V on both paths.
+	bvc	L7
+	ins
+	staa	buf
+	rts
+L7:
+	ins
+	staa	buf
+	rts
+
+	; BHI taken: C=0, Z=0.
+	bhi	L9
+	rts
+L9:
+	ins
+	ins
+	staa	buf
+	rts
+
+	; BLS fallthrough: C=0, Z=0.
+	bls	L11
+	ins
+	ins
+	staa	buf
+L11:
+	rts
+
+	; BGT taken with V=0: N=0, Z=0.
+	clv
+	jgt	L13
+	rts
+L13:
+	ins
+	ins
+	staa	buf
+	rts
+
+	; BGT taken with V unknown: Z=0, N and V unknown.
+	bgt	L15
+	rts
+L15:
+	ins
+	bmi	L16
+	staa	buf
+L16:
+	rts
+
+	; Different C on incoming paths.
+	bcs	L17
+	ins
+L17:
+	bcs	L18
+	staa	buf
+L18:
+	rts
+
+	; A write to CCR kills the incoming fact.
+	bne	L19
+	tsta
+	bne	L20
+	staa	buf
+L19:
+	rts
+L20:
+	stab	buf
+	rts
+
+	; Unresolved target still gives Z=1 on fallthrough.
+	jne	external
+	ins
+	staa	buf
+	rts

@@ -15,5 +15,4 @@ L4:
 	inc	0,x
 	beq	L4
 	pulb
-	bne	L4
-	rts
+	bra	L4
