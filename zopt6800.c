@@ -1915,77 +1915,92 @@ static AluResult merge_alu(AluResult a, AluResult b)
                      a.clear & b.clear, a.set & b.set};
 }
 
-static AluResult add8(int a, int b, int carry)
+static int carry_out(Bits a, Bits b, int mask, int carry)
+{
+  int lo = (a.set & mask) + (b.set & mask) + carry;
+  int hi = (mask & ~a.clear) + (mask & ~b.clear) + carry;
+  if (lo > mask) {
+    return 1;
+  }
+  if (hi <= mask) {
+    return 0;
+  }
+  return -1;
+}
+
+static int signed_min(Bits a)
+{
+  return (a.set & 127) - ((a.clear & 128) ? 0 : 128);
+}
+
+static int signed_max(Bits a)
+{
+  return (~a.clear & 127) - ((a.set & 128) ? 128 : 0);
+}
+
+static AluResult add8(Bits a, Bits b, int carry)
 {
   if (carry < 0) {
     return merge_alu(add8(a, b, 0), add8(a, b, 1));
   }
-  if (a < 0 || b < 0) {
-    AluResult r = {0};
-    int k = a >= 0 ? a : b;
-    if (k >= 0) {
-      int sum = k + carry;
-      int half = (k & 15) + carry;
-      if (sum == 0) {
-        r.clear |= C | V;
-      } else if (sum == 256) {
-        r.set |= C;
-        r.clear |= V;
-      }
-      if (half == 0) {
-        r.clear |= H;
-      } else if (half == 16) {
-        r.set |= H;
-      }
+
+  Bits bits = {0};
+  for (int bit = 1; bit <= 128; bit <<= 1) {
+    int x = bit_value(a, bit);
+    int y = bit_value(b, bit);
+    int c = carry_out(a, b, bit - 1, carry);
+    if (x < 0 || y < 0 || c < 0) {
+      continue;
     }
-    return r;
+    if (x ^ y ^ c) {
+      bits.set |= bit;
+    } else {
+      bits.clear |= bit;
+    }
   }
 
-  int sum = a + b + carry;
-  uint8_t r = sum;
-  int flags = 0;
-  if ((a & 15) + (b & 15) + carry > 15) {
-    flags |= H;
+  AluResult r = alu_bits(bits);
+  int h = carry_out(a, b, 15, carry);
+  int c = carry_out(a, b, 255, carry);
+  if (h == 0) {
+    r.clear |= H;
+  } else if (h == 1) {
+    r.set |= H;
   }
-  if (~(a ^ b) & (a ^ r) & 0x80) {
-    flags |= V;
+  if (c == 0) {
+    r.clear |= C;
+  } else if (c == 1) {
+    r.set |= C;
   }
-  if (sum > 255) {
-    flags |= C;
+
+  int lo = signed_min(a) + signed_min(b) + carry;
+  int hi = signed_max(a) + signed_max(b) + carry;
+  if (lo >= -128 && hi <= 127) {
+    r.clear |= V;
+  } else if (hi < -128 || lo > 127) {
+    r.set |= V;
   }
-  return alu_result(r, flags);
+
+  lo = a.set + b.set + carry;
+  hi = (255 & ~a.clear) + (255 & ~b.clear) + carry;
+  if ((lo > 0 && hi < 256) || lo > 256) {
+    r.clear |= Z;
+  }
+  return r;
 }
 
-static AluResult sub8(int a, int b, int borrow)
+static AluResult sub8(Bits a, Bits b, int borrow)
 {
   if (borrow < 0) {
     return merge_alu(sub8(a, b, 0), sub8(a, b, 1));
   }
-  if (a < 0 || b < 0) {
-    AluResult r = {0};
-    if (!borrow && (b == 0 || a == 255)) {
-      r.clear |= C | V;
-    } else if (borrow && (b == 255 || a == 0)) {
-      r.set |= C;
-      r.clear |= V;
-    }
-    return r;
-  }
 
-  uint8_t r = a - b - borrow;
-  int flags = 0;
-  if ((a ^ b) & (a ^ r) & 0x80) {
-    flags |= V;
-  }
-  if (a < b + borrow) {
-    flags |= C;
-  }
-  return alu_result(r, flags);
-}
+  AluResult r = add8(a, (Bits){b.set, b.clear}, 1 - borrow);
+  // Carry -> borrow.
+  int clear = r.clear;
+  r.clear = (r.clear & ~(H | C)) | (r.set & C);
+  r.set = (r.set & ~(H | C)) | (clear & C);
 
-static AluResult sub_bits(Bits a, Bits b, int borrow)
-{
-  AluResult r = sub8(number_of(a), number_of(b), borrow);
   if (!borrow && ((a.clear & b.set) || (a.set & b.clear))) {
     r.clear |= Z;
   }
@@ -2054,13 +2069,13 @@ static AluResult accumulator_alu(const Registers *regs, const Line *line)
     switch (line->op) {
     case OP_INCA:
     case OP_INCB:
-      return add8(number_of(a), 1, 0);
+      return add8(a, bits_of(1), 0);
     case OP_DECA:
     case OP_DECB:
-      return sub8(number_of(a), 1, 0);
+      return sub8(a, bits_of(1), 0);
     case OP_NEGA:
     case OP_NEGB:
-      return sub8(0, number_of(a), 0);
+      return sub8(bits_of(0), a, 0);
     case OP_COMA:
     case OP_COMB:
       return alu_bits((Bits){a.set, a.clear});
@@ -2095,7 +2110,17 @@ static AluResult accumulator_alu(const Registers *regs, const Line *line)
   case OP_ADCA:
   case OP_ADCB:
   case OP_ABA:
-    return add8(number_of(a), number_of(b), carry);
+    if (same) {
+      AluResult r = shift_left8(a, carry);
+      int h = bit_value(a, 8);
+      if (h == 0) {
+        r.clear |= H;
+      } else if (h == 1) {
+        r.set |= H;
+      }
+      return r;
+    }
+    return add8(a, b, carry);
   case OP_SUBA:
   case OP_SUBB:
   case OP_CMPA:
@@ -2105,9 +2130,9 @@ static AluResult accumulator_alu(const Registers *regs, const Line *line)
   case OP_SBA:
   case OP_CBA:
     if (same) {
-      return sub8(0, 0, carry);
+      return sub8(bits_of(0), bits_of(0), carry);
     }
-    return sub_bits(a, b, carry);
+    return sub8(a, b, carry);
   case OP_ANDA:
   case OP_ANDB:
   case OP_BITA:
@@ -2132,9 +2157,9 @@ static AluResult compare_byte(const Value *lhs, const Value *rhs)
 {
   if ((lhs->regs & rhs->regs)
       || (rhs->expr.part != BYTE_NONE && same_byte_expr(lhs->expr, rhs->expr))) {
-    return sub8(0, 0, 0);
+    return sub8(bits_of(0), bits_of(0), 0);
   }
-  return sub_bits(lhs->bits, rhs->bits, 0);
+  return sub8(lhs->bits, rhs->bits, 0);
 }
 
 static AluResult cpx_alu(const Registers *regs, const Line *line)

@@ -1,0 +1,39 @@
+	; A=B, ABA is a left shift, result is even.
+	anda	#63
+	tab
+	aba
+	ldab	other
+	bita	#1
+	rts
+
+	; A=B=64..127: N=V=1, C=Z=0.
+	anda	#63
+	oraa	#64
+	tab
+	aba
+	ldab	other
+	bita	#1
+	rts
+
+	; The same known bits do not imply A=B.
+	anda	#63
+	andb	#63
+	aba
+	bita	#1
+	jeq	unknown
+	rts
+
+	; Same memory operand, unknown input carry.
+	anda	#63
+	staa	value
+	adca	value
+	ldab	other
+	bita	#1
+	jne	unknown
+	rts
+
+	staa	error
+	rts
+unknown:
+	stab	result
+	rts
