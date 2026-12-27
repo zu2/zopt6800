@@ -1,0 +1,83 @@
+	; TST without a register holding the memory byte.
+	tst	value
+	bne	L1
+	ldaa	value
+L1:
+	rts
+
+	tst	value
+	bpl	L2
+	ldaa	value
+L2:
+	rts
+
+	; CMP: restrict the memory operand on the fallthrough edge.
+	ldaa	#127
+	cmpa	value
+	bcc	L3
+	ldab	value
+	bitb	#128
+L3:
+	rts
+
+	clra
+	cmpa	value
+	ble	L4
+	ldab	value
+L4:
+	rts
+
+	; CMP: restrict the memory operand on the taken edge.
+	ldaa	#127
+	cmpa	value
+	bcs	L10
+	rts
+L10:
+	ldab	value
+	rts
+
+	; BIT: restrict the memory operand.
+	ldaa	#128
+	bita	value
+	beq	L5
+	ldab	value
+L5:
+	rts
+
+	ldaa	#128
+	bita	value
+	bne	L6
+	ldab	value
+L6:
+	rts
+
+	; CPX compares the high byte for signed branches.
+	ldx	#0
+	cpx	ptr
+	bge	L7
+	ldab	ptr
+L7:
+	rts
+
+	; The low byte is not restricted by the high-byte comparison.
+	ldx	#0
+	cpx	ptr
+	bge	L8
+	ldab	ptr+1
+	jmi	unknown
+L8:
+	rts
+
+	; Numeric absolute addresses are not tracked.
+	tst	$8000
+	bne	L9
+	ldaa	$8000
+	jne	unknown
+L9:
+	rts
+
+	staa	error
+	rts
+unknown:
+	stab	result
+	rts

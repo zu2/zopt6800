@@ -17,9 +17,6 @@ L2:
 	; TST XH establishes N for X.
 	ldx	ptr
 	tst	ptr
-	bpl	L3
-	cpx	#0
-L3:
 	rts
 
 	; TST XH establishes Z for X when XL=0.
