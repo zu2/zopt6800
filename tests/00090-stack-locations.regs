@@ -17,5 +17,5 @@
 17|ldab|0,x|A=[1,x]|X=SP+1
 18|ldaa|1,x|A=[1,x]|B=[0,x]|X=SP+1
 19|lds|@bp|A=[1,x]|B=[0,x]|X=SP+1
-20|ldaa|1,x
-21|rts||A=[1,x]
+20|ldaa|1,x|SH=[bp]|SL=[bp+1]
+21|rts||A=[1,x]|SH=[bp]|SL=[bp+1]
