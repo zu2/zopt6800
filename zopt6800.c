@@ -2347,6 +2347,9 @@ static bool merge_registers(Line *label, const Registers *src)
 
 static void record_equal(Registers *regs, const Line *cmp)
 {
+  if (regs->n_regs & regs->z_regs) {
+    regs->clear_flags |= N;
+  }
   if (regs->z_regs & A) {
     record_number(regs, REG_A, 0);
   }
@@ -2360,19 +2363,29 @@ static void record_equal(Registers *regs, const Line *cmp)
   if (!cmp || is_register_barrier(cmp)) {
     return;
   }
+
+  const Instruction *ins = &instructions[cmp->op];
   switch (cmp->op) {
   case OP_CMPA:
-    record_byte(regs, REG_A, cmp);
-    break;
   case OP_CMPB:
-    record_byte(regs, REG_B, cmp);
+    record_byte(regs, (ins->read & A) ? REG_A : REG_B, cmp);
+    break;
+  case OP_CBA:
+    unify_values(mutable_value(regs, REG_A),
+                 mutable_value(regs, REG_B));
     break;
   case OP_CPX:
     record_x(regs, cmp);
     break;
-  default:
+  case OP_BITA:
+  case OP_BITB:
+  case OP_TST:
     break;
+  default:
+    return;
   }
+
+  regs->clear_flags |= ins->write & (N | V | C);
 }
 
 static bool record_branch(Registers *regs, Opcode op, const Line *cmp)
@@ -2396,7 +2409,7 @@ static bool record_branch(Registers *regs, Opcode op, const Line *cmp)
   if (read & regs->set_flags & Z) {
     record_equal(regs, cmp);
   }
-  return true;
+  return !(regs->clear_flags & regs->set_flags);
 }
 
 static void execute_call(Registers *regs, const Call *call)
