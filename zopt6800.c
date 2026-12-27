@@ -99,7 +99,7 @@ enum {
   REG_XL = 1 << 3,
 };
 
-#define MAX_VALUES 4
+#define MAX_VALUES 8
 #define MAX_LOCATIONS 16
 
 typedef struct {
@@ -108,7 +108,7 @@ typedef struct {
 } Bits;
 
 typedef struct {
-  int regs;  // Registers holding this byte, or 0 if unused.
+  int regs;  // Registers holding this byte.
   ByteExpr expr;
   Bits bits;
   int nlocations;
@@ -1370,16 +1370,32 @@ static Value *mutable_value(Registers *regs, int reg)
   return &regs->values[value_index(regs, reg)];
 }
 
-static void new_value(Registers *regs, int reg)
+static bool value_used(const Value *v)
 {
-  mutable_value(regs, reg)->regs &= ~reg;
+  return v->regs || v->nlocations;
+}
+
+static Value *alloc_value(Registers *regs)
+{
+  for (int i = 0; i < MAX_VALUES; i++) {
+    if (!value_used(&regs->values[i])) {
+      return &regs->values[i];
+    }
+  }
+
+  // Discard a memory-only value.
   for (int i = 0; i < MAX_VALUES; i++) {
     if (!regs->values[i].regs) {
-      regs->values[i] = (Value){.regs = reg};
-      return;
+      return &regs->values[i];
     }
   }
   abort();
+}
+
+static void new_value(Registers *regs, int reg)
+{
+  mutable_value(regs, reg)->regs &= ~reg;
+  *alloc_value(regs) = (Value){.regs = reg};
 }
 
 static void copy_register(Registers *regs, int dst, int src)
@@ -1396,7 +1412,6 @@ static void unify_values(Value *dst, Value *src)
     return;
   }
   dst->regs |= src->regs;
-  src->regs = 0;
   dst->bits.clear |= src->bits.clear;
   dst->bits.set |= src->bits.set;
   if (dst->expr.part == BYTE_NONE) {
@@ -1405,6 +1420,7 @@ static void unify_values(Value *dst, Value *src)
   for (int i = 0; i < src->nlocations && dst->nlocations < MAX_LOCATIONS; i++) {
     dst->locations[dst->nlocations++] = src->locations[i];
   }
+  *src = (Value){0};
 }
 
 // Word expressions and indexed addresses
@@ -1511,7 +1527,7 @@ static int find_byte_expr(const Registers *regs, ByteExpr expr)
 {
   for (int i = 0; i < MAX_VALUES; i++) {
     const Value *v = &regs->values[i];
-    if (v->regs && has_byte_expr(v, expr)) {
+    if (value_used(v) && has_byte_expr(v, expr)) {
       return i;
     }
   }
@@ -1522,7 +1538,7 @@ static int find_location(const Registers *regs, Address addr)
 {
   for (int i = 0; i < MAX_VALUES; i++) {
     const Value *v = &regs->values[i];
-    if (v->regs && has_location(v, addr)) {
+    if (has_location(v, addr)) {
       return i;
     }
   }
@@ -1675,7 +1691,26 @@ static void invalidate_store(Value *v, MemoryRange store,
   v->nlocations = n;
 }
 
-static void store_memory(Registers *regs, const Line *line, const Registers *before)
+static void record_memory(Registers *regs, Address addr, Bits bits,
+                          const Registers *before)
+{
+  int number = number_of(bits);
+  if (number >= 0) {
+    int i = find_byte_expr(regs, (ByteExpr){.word.value = number});
+    if (i >= 0) {
+      add_location(&regs->values[i], addr, before);
+      return;
+    }
+  }
+  Value v = {.bits = bits};
+  add_location(&v, addr, before);
+  if (value_used(&v)) {
+    *alloc_value(regs) = v;
+  }
+}
+
+static void store_memory(Registers *regs, const Line *line,
+                         const Registers *before, Bits bits)
 {
   MemoryRange store;
   if (!parse_memory_range(line, &store)) {
@@ -1686,10 +1721,7 @@ static void store_memory(Registers *regs, const Line *line, const Registers *bef
   }
 
   for (int i = 0; i < MAX_VALUES; i++) {
-    Value *v = &regs->values[i];
-    if (v->regs) {
-      invalidate_store(v, store, before);
-    }
+    invalidate_store(&regs->values[i], store, before);
   }
 
   switch (line->op) {
@@ -1704,6 +1736,9 @@ static void store_memory(Registers *regs, const Line *line, const Registers *bef
     add_location(mutable_value(regs, REG_XL), next_byte(store.addr), before);
     break;
   default:
+    if (store.size == 1 && (bits.clear || bits.set)) {
+      record_memory(regs, store.addr, bits, before);
+    }
     break;
   }
 }
@@ -1722,7 +1757,7 @@ static void record_bits(Registers *regs, int reg, Bits bits)
   }
   for (int i = 0; i < MAX_VALUES; i++) {
     Value *other = &regs->values[i];
-    if (other != v && other->regs && number_of(other->bits) == value) {
+    if (other != v && value_used(other) && number_of(other->bits) == value) {
       unify_values(other, v);
       return;
     }
@@ -1847,7 +1882,7 @@ static void adjust_sp(Registers *regs, int delta)
 {
   for (int i = 0; i < MAX_VALUES; i++) {
     Value *v = &regs->values[i];
-    if (v->regs && v->expr.word.base == BASE_SP) {
+    if (value_used(v) && v->expr.word.base == BASE_SP) {
       v->expr.word.value += delta;
     }
   }
@@ -1858,7 +1893,7 @@ static void invalidate_sp(Registers *regs)
 {
   for (int i = 0; i < MAX_VALUES; i++) {
     Value *v = &regs->values[i];
-    if (v->regs && v->expr.word.base == BASE_SP) {
+    if (value_used(v) && v->expr.word.base == BASE_SP) {
       v->expr = (ByteExpr){0};
     }
   }
@@ -2299,26 +2334,24 @@ static int execute(Registers *regs, const Line *line)
   // Indexed locations depend on the old X. LDS may discard the stack frame.
   if ((changes & X) || line->op == OP_LDS) {
     for (int i = 0; i < MAX_VALUES; i++) {
-      Value *v = &regs->values[i];
-      if (v->regs) {
-        invalidate_indexed(v);
-      }
+      invalidate_indexed(&regs->values[i]);
     }
   }
 
   // Release stack locations before adjusting SP.
   if (line->op == OP_INS || line->op == OP_PULA || line->op == OP_PULB) {
     for (int i = 0; i < MAX_VALUES; i++) {
-      Value *v = &regs->values[i];
-      if (v->regs) {
-        release_stack(v, &before);
-      }
+      release_stack(&regs->values[i], &before);
     }
   }
 
+  AluResult alu = line->op == OP_CPX
+      ? cpx_alu(&before, line)
+      : byte_alu(&before, line);
+
   // PSHA and PSHB write below the live stack.
   if ((writes & MEM) && !(writes & S)) {
-    store_memory(regs, line, &before);
+    store_memory(regs, line, &before, alu.bits);
   }
 
   int clear = ins->clear;
@@ -2416,9 +2449,6 @@ static int execute(Registers *regs, const Line *line)
     break;
   }
 
-  AluResult alu = line->op == OP_CPX
-      ? cpx_alu(&before, line)
-      : byte_alu(&before, line);
   if (writes & A) {
     record_bits(regs, REG_A, alu.bits);
   }
@@ -2526,24 +2556,47 @@ static bool merge_value(Value *dst, const Value *src)
 static bool merge_values(Registers *regs, const Registers *src)
 {
   Value values[MAX_VALUES] = {0};
+  bool unchanged[MAX_VALUES] = {0};
   int n = 0;
-  bool changed = false;
 
-  for (int i = 0; i < MAX_VALUES; i++) {
-    const Value *a = &regs->values[i];
-    for (int j = 0; j < MAX_VALUES; j++) {
-      const Value *b = &src->values[j];
-      int common = a->regs & b->regs;
-      if (!common) {
+  // Merge values with registers first.
+  for (int pass = 0; pass < 2; pass++) {
+    for (int i = 0; i < MAX_VALUES; i++) {
+      const Value *a = &regs->values[i];
+      if (!value_used(a)) {
         continue;
       }
 
-      assert(n < MAX_VALUES);
-      Value *v = &values[n++];
-      *v = *a;
-      v->regs = common;
-      changed |= common != a->regs;
-      changed |= merge_value(v, b);
+      for (int j = 0; j < MAX_VALUES; j++) {
+        const Value *b = &src->values[j];
+        if (!value_used(b)) {
+          continue;
+        }
+
+        int common = a->regs & b->regs;
+        if (!!common != (pass == 0)) {
+          continue;
+        }
+
+        Value v = *a;
+        v.regs = common;
+        bool reduced = merge_value(&v, b);
+        if (!value_used(&v) || n == MAX_VALUES) {
+          continue;
+        }
+
+        values[n++] = v;
+        if (common == a->regs && !reduced) {
+          unchanged[i] = true;
+        }
+      }
+    }
+  }
+
+  bool changed = false;
+  for (int i = 0; i < MAX_VALUES; i++) {
+    if (value_used(&regs->values[i]) && !unchanged[i]) {
+      changed = true;
     }
   }
   memcpy(regs->values, values, sizeof(values));
@@ -2870,7 +2923,7 @@ static bool record_branch(Registers *regs, Opcode op, const Line *cmp)
   }
   for (int i = 0; i < MAX_VALUES; i++) {
     const Value *v = &regs->values[i];
-    if (v->regs && (v->bits.clear & v->bits.set)) {
+    if (value_used(v) && (v->bits.clear & v->bits.set)) {
       return false;
     }
   }

@@ -30,13 +30,13 @@
 	staa result
 	rts
 
-; Memory-only values are not recorded.
+; CLR records a memory-only zero.
 	clr value
 	tst value
 	jne unknown
 	rts
 
-; INC output is not attached to the old register value.
+; INC records a memory-only result.
 	clra
 	staa value
 	inc value

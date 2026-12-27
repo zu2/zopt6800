@@ -1,0 +1,45 @@
+	; No register holds the incremented or complemented byte.
+	clr	buf
+	inc	buf
+	inc	buf
+	com	buf
+	tst	buf
+	ldab	buf
+	cmpb	#253
+	rts
+
+	; Partially known memory results (Z becomes unknown at TST).
+	anda	#15
+	staa	buf
+	pula
+	inc	buf
+	tst	buf
+	jeq	unknown
+	asl	buf
+	ldab	buf
+	bitb	#193
+	rts
+
+	; Unknown input carry, known result sign and low bits.
+	ldaa	#128
+	staa	buf
+	pula
+	rol	buf
+	tst	buf
+	ldab	buf
+	bitb	#254
+	rts
+
+	; CPX reads both memory-only bytes.
+	clr	buf
+	inc	buf
+	clr	buf+1
+	ldx	#256
+	cpx	buf
+	rts
+
+	staa	error
+	rts
+unknown:
+	stab	result
+	rts

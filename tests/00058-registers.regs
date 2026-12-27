@@ -4,8 +4,8 @@
 4|incb||A=10|A=[_foo]|B=10|B=[_foo]|A=B
 5|staa|_bar|A=10|A=[_foo]|B=11
 6|inc|_foo|A=10|A=[_bar]|A=[_foo]|B=11
-7|tsx||A=10|A=[_bar]|B=11
-8|ldab|3,x|A=10|A=[_bar]|B=11|X=SP+1
+7|tsx||A=10|A=[_bar]|B=11|B=[_foo]
+8|ldab|3,x|A=10|A=[_bar]|B=11|B=[_foo]|X=SP+1
 9|ins||A=10|A=[_bar]|B=[3,x]|X=SP+1
 10|ldx|2,x|A=10|A=[_bar]|B=[3,x]|X=SP+0
 11|stx|_p|A=10|A=[_bar]
