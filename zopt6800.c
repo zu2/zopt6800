@@ -2359,6 +2359,29 @@ static void restrict_nz(Registers *regs)
   }
 }
 
+static bool same_operand(const Line *a, const Line *b)
+{
+  if (a->mode == INHERENT) {
+    return b->mode == INHERENT;
+  }
+  if (a->mode == IMMEDIATE) {
+    if (a->op == OP_CPX) {
+      WordExpr x, y;
+      return parse_imm16(a, &x) && parse_imm16(b, &y) && same_word_expr(x, y);
+    }
+    ByteExpr x, y;
+    return parse_imm8(a, &x) && parse_imm8(b, &y) && same_byte_expr(x, y);
+  }
+  Address x, y;
+  return parse_location(a, &x) && parse_location(b, &y) && same_address(x, y);
+}
+
+static bool same_compare(const Registers *regs, const Line *line)
+{
+  return regs->cmp && regs->cmp->op == line->op
+      && same_operand(regs->cmp, line);
+}
+
 static void update_compare(Registers *regs, const Line *line, int changes)
 {
   switch (line->op) {
@@ -2417,14 +2440,17 @@ static int execute(Registers *regs, const Line *line)
       && value_of(regs, REG_A) == value_of(regs, REG_B)) {
     changes &= ~(A | B);
   }
+  if (same_compare(&before, line)) {
+    changes &= ~before.cmp_flags;
+  }
 
   for (int i = 0; i < MAX_VALUES; i++) {
-    regs->values[i].nz &= ~writes;
+    regs->values[i].nz &= ~changes;
   }
-  if ((writes & Z) || (changes & X)) {
+  if (changes & (X | Z)) {
     regs->z_x = false;
   }
-  regs->s_nz &= (changes & S) ? 0 : ~writes;
+  regs->s_nz &= (changes & S) ? 0 : ~changes;
 
   // Separate changed registers from shared values.
   if (changes & A) {
@@ -2616,7 +2642,7 @@ static int execute(Registers *regs, const Line *line)
   }
 
   unify_numbers(regs);
-  keep_conditions(&regs->conditions, ~writes);
+  keep_conditions(&regs->conditions, ~changes);
   regs->conditions.clear |= clear;
   regs->conditions.set |= set;
   record_nz(regs);
@@ -3544,63 +3570,22 @@ static bool try_remove_unreachable(Program *prog, Line *line)
 
 // Compare instructions
 
-static bool is_compare_branch(const Line *branch)
-{
-  Flow flow = instructions[branch->op].flow;
-  if (flow != BXX && flow != JXX) {
-    return false;
-  }
-
-  const Line *cmp = branch->prev;
-  const Line *op = branch->next;
-  if (!cmp || !op || is_register_barrier(cmp) || is_register_barrier(branch)
-      || is_register_barrier(op)) {
-    return false;
-  }
-  return cmp->op == OP_CMPA || cmp->op == OP_CMPB || cmp->op == OP_CPX
-      || cmp->op == OP_BITA || cmp->op == OP_BITB;
-}
-
-static bool same_operand(const Line *a, const Line *b)
-{
-  if (a->mode == IMMEDIATE) {
-    if (a->op == OP_CPX) {
-      WordExpr x, y;
-      return parse_imm16(a, &x) && parse_imm16(b, &y) && same_word_expr(x, y);
-    }
-    ByteExpr x, y;
-    return parse_imm8(a, &x) && parse_imm8(b, &y) && same_byte_expr(x, y);
-  }
-  Address x, y;
-  return parse_address(a, &x) && parse_address(b, &y) && same_address(x, y);
-}
-
-// CMPB #n / Bxx / CMPB #n -> CMPB #n / Bxx
-static bool try_remove_duplicate_compare(Program *prog, Line *branch)
-{
-  if (!is_compare_branch(branch)) {
-    return false;
-  }
-  Line *cmp = branch->prev;
-  Line *op = branch->next;
-  if (cmp->op != op->op || !same_operand(cmp, op)) {
-    return false;
-  }
-  remove_instruction(prog, op);
-  return true;
-}
-
 // CMPB #n / Bxx / SUBB #n -> SUBB #n / Bxx
 // BITB #n / Bxx / ANDB #n -> ANDB #n / Bxx
 static bool merge_compares(Program *prog)
 {
   bool changed = false;
   for (Line *branch = prog->head; branch; branch = branch->next) {
-    if (!branch->target || !is_compare_branch(branch)) {
+    Flow flow = instructions[branch->op].flow;
+    if (!branch->target || (flow != BXX && flow != JXX)) {
       continue;
     }
     Line *cmp = branch->prev;
     Line *op = branch->next;
+    if (!cmp || !op || is_register_barrier(cmp) || is_register_barrier(branch)
+        || is_register_barrier(op)) {
+      continue;
+    }
     if (cmp->mode != IMMEDIATE || op->mode != IMMEDIATE) {
       continue;
     }
@@ -3640,9 +3625,6 @@ static bool simplify_branches(Program *prog)
     if (line->locked || line->unsupported) {
       next = line->next;
       continue;
-    }
-    if (try_remove_duplicate_compare(prog, line)) {
-      changed = true;
     }
     while (try_remove_unreachable(prog, line)) {
       changed = true;
@@ -3730,6 +3712,10 @@ static bool is_redundant_instruction(const Line *line)
   }
   if ((line->changes & ~CCR) || (line->changes & line->live)) {
     return false;
+  }
+
+  if (same_compare(&line->before, line)) {
+    return true;
   }
 
   switch (line->op) {
