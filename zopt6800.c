@@ -1877,10 +1877,7 @@ static AluResult accumulator_alu(const Registers *regs, const Line *line)
     return unknown;
   }
   const Value *lhs = value_of(regs, (read & A) ? REG_A : REG_B);
-  if (!lhs->value_known) {
-    return unknown;
-  }
-  int a = lhs->value;
+  int a = lhs->value_known ? lhs->value : -1;
   int carry = 0;
   if (ins->read & C) {
     if (!((regs->clear_flags | regs->set_flags) & C)) {
@@ -1889,61 +1886,66 @@ static AluResult accumulator_alu(const Registers *regs, const Line *line)
     carry = !!(regs->set_flags & C);
   }
 
-  switch (line->op) {
-  case OP_INCA:
-  case OP_INCB:
-    return add8(a, 1, 0);
-  case OP_DECA:
-  case OP_DECB:
-    return sub8(a, 1, 0);
-  case OP_NEGA:
-  case OP_NEGB:
-    return sub8(0, a, 0);
-  case OP_COMA:
-  case OP_COMB:
-    return (AluResult){.value = a ^ 255};
-  case OP_ASLA:
-  case OP_ASLB:
-  case OP_ROLA:
-  case OP_ROLB:
-    return add8(a, a, carry);
-  case OP_LSRA:
-  case OP_LSRB:
-  case OP_ASRA:
-  case OP_ASRB:
-  case OP_RORA:
-  case OP_RORB: {
-    int r = a >> 1;
-    if (line->op == OP_ASRA || line->op == OP_ASRB) {
-      r |= a & 0x80;
-    } else {
-      r |= carry << 7;
+  if (line->mode == INHERENT && read != (A | B)) {
+    if (a < 0) {
+      return unknown;
     }
-    int flags = (a & 1) ? C : 0;
-    if (!!(r & 0x80) != !!(a & 1)) {
-      flags |= V;
+
+    switch (line->op) {
+    case OP_INCA:
+    case OP_INCB:
+      return add8(a, 1, 0);
+    case OP_DECA:
+    case OP_DECB:
+      return sub8(a, 1, 0);
+    case OP_NEGA:
+    case OP_NEGB:
+      return sub8(0, a, 0);
+    case OP_COMA:
+    case OP_COMB:
+      return (AluResult){.value = a ^ 255};
+    case OP_ASLA:
+    case OP_ASLB:
+    case OP_ROLA:
+    case OP_ROLB:
+      return add8(a, a, carry);
+    case OP_LSRA:
+    case OP_LSRB:
+    case OP_ASRA:
+    case OP_ASRB:
+    case OP_RORA:
+    case OP_RORB: {
+      int r = a >> 1;
+      if (line->op == OP_ASRA || line->op == OP_ASRB) {
+        r |= a & 0x80;
+      } else {
+        r |= carry << 7;
+      }
+      int flags = (a & 1) ? C : 0;
+      if (!!(r & 0x80) != !!(a & 1)) {
+        flags |= V;
+      }
+      return (AluResult){r, flags};
     }
-    return (AluResult){r, flags};
-  }
-  default:
-    break;
+    default:
+      return unknown;
+    }
   }
 
-  if (line->mode == INHERENT && read != (A | B)) {
-    return unknown;
-  }
-  Value rhs = read == (A | B) ? *value_of(regs, REG_B) : byte_value(regs, line);
-  if (!rhs.value_known) {
-    return unknown;
-  }
-  int b = rhs.value;
+  Value rhs = read == (A | B)
+      ? *value_of(regs, REG_B)
+      : byte_value(regs, line);
+  int b = rhs.value_known ? rhs.value : -1;
+  bool known = a >= 0 && b >= 0;
+  bool same = lhs->regs & rhs.regs;
+
   switch (line->op) {
   case OP_ADDA:
   case OP_ADDB:
   case OP_ADCA:
   case OP_ADCB:
   case OP_ABA:
-    return add8(a, b, carry);
+    return known ? add8(a, b, carry) : unknown;
   case OP_SUBA:
   case OP_SUBB:
   case OP_CMPA:
@@ -1952,18 +1954,30 @@ static AluResult accumulator_alu(const Registers *regs, const Line *line)
   case OP_SBCB:
   case OP_SBA:
   case OP_CBA:
-    return sub8(a, b, carry);
+    if (same) {
+      return sub8(0, 0, carry);
+    }
+    return known ? sub8(a, b, carry) : unknown;
   case OP_ANDA:
   case OP_ANDB:
   case OP_BITA:
   case OP_BITB:
-    return (AluResult){.value = a & b};
+    if (a == 0 || b == 0) {
+      return (AluResult){.value = 0};
+    }
+    return known ? (AluResult){.value = a & b} : unknown;
   case OP_ORAA:
   case OP_ORAB:
-    return (AluResult){.value = a | b};
+    if (a == 255 || b == 255) {
+      return (AluResult){.value = 255};
+    }
+    return known ? (AluResult){.value = a | b} : unknown;
   case OP_EORA:
   case OP_EORB:
-    return (AluResult){.value = a ^ b};
+    if (same) {
+      return (AluResult){.value = 0};
+    }
+    return known ? (AluResult){.value = a ^ b} : unknown;
   default:
     return unknown;
   }
@@ -1986,10 +2000,21 @@ static bool word_value(const Registers *regs, const Line *line, WordExpr *word)
 
 static bool cpx_flags(const Registers *regs, const Line *line, int *flags)
 {
+  if (x_matches_location(regs, line)) {
+    *flags = Z;
+    return true;
+  }
+
   WordExpr lhs, rhs;
   if (!get_word_expr(value_of(regs, REG_XH), value_of(regs, REG_XL), &lhs)
-      || lhs.base != BASE_NONE
-      || !word_value(regs, line, &rhs) || rhs.base != BASE_NONE) {
+      || !word_value(regs, line, &rhs)) {
+    return false;
+  }
+  if (same_word_expr(lhs, rhs)) {
+    *flags = Z;
+    return true;
+  }
+  if (lhs.base != BASE_NONE || rhs.base != BASE_NONE) {
     return false;
   }
 

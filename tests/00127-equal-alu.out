@@ -1,0 +1,125 @@
+	; CMP: A == [value].
+	ldaa	value
+	cmpa	value
+	tsta
+	jeq	unknown
+	rts
+
+	; CMP: same symbolic byte.
+	ldab	#<symbol
+	cmpb	#<symbol
+	rts
+
+	; CBA/SBA: A == B.
+	ldaa	value
+	tab
+	cba
+	sba
+	tstb
+	jeq	unknown
+	rts
+
+	; SUB/EOR: equal operands.
+	ldab	value
+	subb	value
+	rts
+
+	ldaa	#>symbol
+	sec
+	eora	#>symbol
+	rts
+
+	; SBC: C=0 and C=1.
+	ldaa	value
+	clc
+	sbca	value
+	rts
+
+	ldab	value
+	sec
+	sbcb	value
+	rts
+
+	; SBC: unknown C.
+	ldaa	value
+	sbca	value
+	jvs	unknown
+	jeq	unknown
+	rts
+
+	; BIT/AND: either operand is zero.
+	ldaa	value
+	sec
+	bita	#0
+	tsta
+	jeq	unknown
+	rts
+
+	clra
+	sec
+	bita	value
+	rts
+
+	clrb
+	stab	zero
+	ldaa	value
+	anda	zero
+	rts
+
+	; OR: either operand is 255.
+	ldaa	#255
+	oraa	value
+	rts
+
+	ldaa	#255
+	staa	ones
+	ldab	value
+	orab	ones
+	rts
+
+	; CPX: equal symbolic word, C unchanged.
+	ldx	#symbol+2
+	sec
+	cpx	#symbol+2
+	rts
+
+	; CPX: X == [ptr].
+	ldx	ptr
+	clc
+	cpx	ptr
+	rts
+
+	; A store breaks equality.
+	ldaa	value
+	stab	value
+	cmpa	value
+	jne	unknown
+	rts
+
+	; INCB separates B from A.
+	ldaa	value
+	tab
+	incb
+	cba
+	jne	unknown
+	rts
+
+	; CPX: a store overwrites one byte.
+	ldx	ptr
+	stab	ptr+1
+	cpx	ptr
+	jne	unknown
+	rts
+
+	; CPX: different expressions.
+	ldx	#symbol
+	cpx	#symbol+1
+	jne	unknown
+	rts
+
+	staa	error
+	rts
+
+unknown:
+	stab	result
+	rts
