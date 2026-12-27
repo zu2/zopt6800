@@ -2296,22 +2296,30 @@ static void record_nz(Registers *regs)
     regs->z_x = true;
   }
 
+  bool same_nz = (regs->s_nz & (N | Z)) == (N | Z)
+              || (regs->z_x && (h->nz & N));
   for (int i = 0; i < MAX_VALUES; i++) {
     const Value *v = &regs->values[i];
     if (value_used(v) && v->nz) {
       AluResult r = alu_bits(v->bits);
       regs->conditions.clear |= r.clear & v->nz;
       regs->conditions.set |= r.set & v->nz;
+      same_nz |= (v->nz & (N | Z)) == (N | Z);
     }
-  }
-  if ((regs->s_nz & (N | Z)) == (N | Z) && (regs->conditions.set & Z)) {
-    regs->conditions.clear |= N;
   }
   if (regs->z_x) {
     AluResult r = alu_bits(h->bits);
     AluResult low = alu_bits(l->bits);
     regs->conditions.clear |= (r.clear | low.clear) & Z;
     regs->conditions.set |= r.set & low.set & Z;
+  }
+  if (same_nz) {
+    if (regs->conditions.set & N) {
+      regs->conditions.clear |= Z;
+    }
+    if (regs->conditions.set & Z) {
+      regs->conditions.clear |= N;
+    }
   }
 }
 
@@ -2839,9 +2847,6 @@ static void record_operand(Registers *regs, const Value *v)
 static void record_bit_test(Registers *regs)
 {
   const Line *cmp = regs->cmp;
-  if (!cmp || (cmp->op != OP_BITA && cmp->op != OP_BITB)) {
-    return;
-  }
   Value *a = mutable_value(regs, cmp->op == OP_BITA ? REG_A : REG_B);
   Value b = byte_value(regs, cmp);
   int clear = regs->conditions.clear & regs->cmp_flags;
@@ -2948,6 +2953,11 @@ static bool record_compare(Registers *regs)
     return true;
   }
 
+  if (cmp->op == OP_BITA || cmp->op == OP_BITB) {
+    record_bit_test(regs);
+    return true;
+  }
+
   unsigned known = keep_branches(known_conditions(&regs->conditions), regs->cmp_flags);
   if (!known) {
     return true;
@@ -3013,8 +3023,6 @@ static bool record_branch(Registers *regs, Opcode op)
     return false;
   }
   restrict_nz(regs);
-  // BIT reads A/B without changing them.
-  record_bit_test(regs);
   if (!record_compare(regs)) {
     return false;
   }
