@@ -169,9 +169,9 @@ struct Line {
   // Backward liveness analysis
   int live;  // Registers and flags live after execution
 
-  // Redundant instruction removal
+  // Instruction replacement
   int dirty;  // Registers and flags that may differ on entry
-  bool remove;
+  Opcode replacement;
 
   // Consecutive labels
   Line *representative;  // L1: L2: -> L2
@@ -3798,7 +3798,20 @@ static bool is_redundant_instruction(const Line *line)
       || parse_location(line, &addr);
 }
 
-// Track changes caused by deletion until overwritten.
+// Replacements must produce equal results for common writes.
+static int replacement_changes(const Line *line, Opcode op)
+{
+  const Instruction *from = &instructions[line->op];
+  const Instruction *to = &instructions[op];
+  const Conditions *cc = &line->before.conditions;
+
+  int changes = from->write & ~to->write & line->changes;
+  changes |= to->write & ~from->write
+           & ~((to->clear & cc->clear) | (to->set & cc->set));
+  return changes;
+}
+
+// Track changes caused by replacements until overwritten.
 static void mark_dirty(Line *line, int dirty)
 {
   while (line && dirty) {
@@ -3810,12 +3823,14 @@ static void mark_dirty(Line *line, int dirty)
     line->dirty |= dirty;
 
     switch (instructions[line->op].flow) {
-    case NORMAL:
-      // A deleted instruction cannot overwrite dirty values.
-      if (!line->remove) {
-        dirty &= ~instructions[line->op].write;
+    case NORMAL: {
+      int write = instructions[line->op].write;
+      if (line->replacement != INVALID_OPCODE) {
+        write &= instructions[line->replacement].write;
       }
+      dirty &= ~write;
       break;
+    }
     case CALL: {
       const Call *call = call_for_line(line);
       dirty &= call ? call->keeps : 0;
@@ -3835,26 +3850,31 @@ static void mark_dirty(Line *line, int dirty)
   }
 }
 
-// CMPB #3 / TSTB / TSTB / BEQ L1: either TSTB can be removed, but not both.
-static bool remove_redundant_instructions(Program *prog)
+static bool can_replace(const Line *line)
 {
-  // Prefer instructions that leave registers unchanged.
-  bool prefer_unchanged = false;
-  for (Line *line = prog->head; line; line = line->next) {
-    line->dirty = 0;
-    line->remove = is_redundant_instruction(line);
-    if (line->remove && !(line->changes & ~CCR)) {
-      prefer_unchanged = true;
-    }
-  }
+  const Instruction *from = &instructions[line->op];
+  const Instruction *to = &instructions[line->replacement];
+  return !(line->dirty &
+           (to->read | (from->write & ~to->write & line->live)));
+}
 
-  // Fix the candidate set before propagating changes.
+static void replace_instruction(Program *prog, Line *line)
+{
+  if (line->replacement == OP_NONE) {
+    remove_instruction(prog, line);
+  } else {
+    line->op = line->replacement;
+    line->operand = "";
+    line->mode = INHERENT;
+  }
+}
+
+static bool apply_replacements(Program *prog)
+{
   Line *first = NULL;
   for (Line *line = prog->head; line; line = line->next) {
-    if (prefer_unchanged && (line->changes & ~CCR)) {
-      line->remove = false;
-    }
-    if (line->remove && !first) {
+    line->dirty = 0;
+    if (!first && line->replacement != INVALID_OPCODE) {
       first = line;
     }
   }
@@ -3862,29 +3882,51 @@ static bool remove_redundant_instructions(Program *prog)
     return false;
   }
 
-  // Assume all candidates are removed.
+  // Assume all candidates are replaced.
   for (Line *line = first; line; line = line->next) {
-    if (line->remove) {
-      mark_dirty(line->next, line->changes);
+    if (line->replacement != INVALID_OPCODE) {
+      mark_dirty(line->next, replacement_changes(line, line->replacement));
     }
   }
 
-  // Keep candidates that restore live values.
+  // Keep instructions that restore live values or need dirty inputs.
   bool changed = false;
   Line *next;
   for (Line *line = first; line; line = next) {
     next = line->next;
-    if (!line->remove || (line->dirty & instructions[line->op].write & line->live)) {
+    if (line->replacement == INVALID_OPCODE || !can_replace(line)) {
       continue;
     }
-    remove_instruction(prog, line);
+    replace_instruction(prog, line);
     changed = true;
   }
-  // A loop may mark every candidate dirty. Removing one alone is safe.
+  // A loop may mark every candidate dirty. Replacing one alone is safe.
   if (!changed) {
-    remove_instruction(prog, first);
+    replace_instruction(prog, first);
   }
   return true;
+}
+
+// CMPB #3 / TSTB / TSTB / BEQ L1: either TSTB can be removed, but not both.
+static bool remove_redundant_instructions(Program *prog)
+{
+  // Prefer instructions that leave registers unchanged.
+  bool prefer_unchanged = false;
+  for (Line *line = prog->head; line; line = line->next) {
+    line->replacement = is_redundant_instruction(line) ? OP_NONE : INVALID_OPCODE;
+    if (line->replacement == OP_NONE && !(line->changes & ~CCR)) {
+      prefer_unchanged = true;
+    }
+  }
+
+  if (prefer_unchanged) {
+    for (Line *line = prog->head; line; line = line->next) {
+      if (line->changes & ~CCR) {
+        line->replacement = INVALID_OPCODE;
+      }
+    }
+  }
+  return apply_replacements(prog);
 }
 
 // TSX
@@ -4184,76 +4226,59 @@ static void simplify_immediate_zero(Program *prog)
   }
 }
 
-// LDAB #0 -> CLRB if C is dead
+// LDAB #0 -> CLRB if C is unchanged or dead
 // LDAB foo -> TAB if A == [foo]
 static Opcode shorter_load(const Line *line, const Value *src)
 {
+  bool a = instructions[line->op].write & A;
   int value = number_of(src->bits);
-  if (value == 0 && !(line->live & C)) {
-    return line->op == OP_LDAA ? OP_CLRA : OP_CLRB;
+  if (value == 0) {
+    Opcode op = a ? OP_CLRA : OP_CLRB;
+    if (!(replacement_changes(line, op) & line->live)) {
+      return op;
+    }
   }
 
-  const Registers *regs = &line->before;
-  const Value *a = value_of(regs, REG_A);
-  const Value *b = value_of(regs, REG_B);
-  // INC from 127 and DEC from 128 set V. A load clears V.
-  if (line->op == OP_LDAA) {
-    if (src->regs & REG_B) {
-      return OP_TBA;
-    }
-    int n = number_of(a->bits);
-    if (value < 0 || n < 0) {
-      return INVALID_OPCODE;
-    }
-    if (n != 127 && (uint8_t)(n + 1) == value) {
-      return OP_INCA;
-    }
-    if (n != 128 && (uint8_t)(n - 1) == value) {
-      return OP_DECA;
-    }
+  if (src->regs & (a ? REG_B : REG_A)) {
+    return a ? OP_TBA : OP_TAB;
   }
-  if (line->op == OP_LDAB) {
-    if (src->regs & REG_A) {
-      return OP_TAB;
-    }
-    int n = number_of(b->bits);
-    if (value < 0 || n < 0) {
-      return INVALID_OPCODE;
-    }
-    if (n != 127 && (uint8_t)(n + 1) == value) {
-      return OP_INCB;
-    }
-    if (n != 128 && (uint8_t)(n - 1) == value) {
-      return OP_DECB;
-    }
+
+  int n = number_of(value_of(&line->before, a ? REG_A : REG_B)->bits);
+  if (value < 0 || n < 0) {
+    return INVALID_OPCODE;
+  }
+  // INC from 127 and DEC from 128 set V. A load clears V.
+  if (n != 127 && (uint8_t)(n + 1) == value) {
+    return a ? OP_INCA : OP_INCB;
+  }
+  if (n != 128 && (uint8_t)(n - 1) == value) {
+    return a ? OP_DECA : OP_DECB;
   }
   return INVALID_OPCODE;
 }
 
-// ADDB #1 -> INCB if H and C are dead
+// ADDB #1 -> INCB
 static Opcode shorter_alu(const Line *line, int value)
 {
   static const struct {
     Opcode op;
     int value;
     Opcode replacement;
-    int flags;
   } rules[] = {
-    {OP_ADDA,   1, OP_INCA, H | C},
-    {OP_ADDB,   1, OP_INCB, H | C},
-    {OP_SUBA,   1, OP_DECA, C},
-    {OP_SUBB,   1, OP_DECB, C},
-    {OP_ADDA, 255, OP_DECA, H | C},
-    {OP_ADDB, 255, OP_DECB, H | C},
-    {OP_SUBA, 255, OP_INCA, C},
-    {OP_SUBB, 255, OP_INCB, C},
-    {OP_EORA, 255, OP_COMA, C},
-    {OP_EORB, 255, OP_COMB, C},
+    {OP_ADDA,   1, OP_INCA},
+    {OP_ADDB,   1, OP_INCB},
+    {OP_SUBA,   1, OP_DECA},
+    {OP_SUBB,   1, OP_DECB},
+    {OP_ADDA, 255, OP_DECA},
+    {OP_ADDB, 255, OP_DECB},
+    {OP_SUBA, 255, OP_INCA},
+    {OP_SUBB, 255, OP_INCB},
+    {OP_EORA, 255, OP_COMA},
+    {OP_EORB, 255, OP_COMB},
   };
 
   for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
-    if (rules[i].op == line->op && rules[i].value == value
-        && !(line->live & rules[i].flags)) {
+    if (rules[i].op == line->op && rules[i].value == value) {
       return rules[i].replacement;
     }
   }
@@ -4262,10 +4287,8 @@ static Opcode shorter_alu(const Line *line, int value)
 
 static bool shorten_instructions(Program *prog)
 {
-  bool changed = false;
-
-  // Shortening preserves A and B, so Line.before remains valid for shorter_load().
   for (Line *line = prog->head; line; line = line->next) {
+    line->replacement = INVALID_OPCODE;
     if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
       continue;
     }
@@ -4285,23 +4308,17 @@ static bool shorten_instructions(Program *prog)
     case OP_EORA:
     case OP_EORB:
       src = byte_value(&line->before, line);
-      if (number_of(src.bits) < 0) {
-        continue;
-      }
       op = shorter_alu(line, number_of(src.bits));
       break;
     default:
       continue;
     }
 
-    if (op != INVALID_OPCODE) {
-      changed = true;
-      line->op = op;
-      line->operand = "";
-      line->mode = INHERENT;
+    if (op != INVALID_OPCODE && !(replacement_changes(line, op) & line->live)) {
+      line->replacement = op;
     }
   }
-  return changed;
+  return apply_replacements(prog);
 }
 
 // Optimization

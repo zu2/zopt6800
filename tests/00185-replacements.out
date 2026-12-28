@@ -1,0 +1,92 @@
+	; Known C and H allow shortening even when CCR is live.
+	clra
+	tap
+	clrb
+	ldaa	#2
+	inca
+	rts
+
+	ldaa	#$20
+	tap
+	ldaa	#15
+	inca
+	rts
+
+	ldaa	#1
+	tap
+	coma
+	rts
+
+	; Unknown or changed C must be preserved.
+	ldaa	#0
+	rts
+
+	ldaa	#1
+	tap
+	ldab	#0
+	rts
+
+	; COM changes C, so ADD cannot also become INC.
+	clra
+	tap
+	ldaa	#254
+	coma
+	adda	#1
+	rts
+
+	; CLR changes C, so SUB cannot also become DEC.
+	ldaa	#1
+	tap
+	clrb
+	subb	#1
+	rts
+
+	; Both successors must overwrite C.
+	clra
+	tap
+	ldaa	#254
+	coma
+	inx
+	beq	L1
+	adda	#1
+	rts
+L1:
+	adda	#1
+	rts
+
+	; C is dirty on the back edge.
+	clra
+	tap
+L2:
+	ldaa	#1
+	adda	#1
+	inx
+	beq	L3
+	coma
+	staa	value
+	bra	L2
+L3:
+	rts
+
+	; Common writes kill dirt.
+	clra
+	tap
+	ldaa	#254
+	coma
+	staa	value
+	clra
+	tap
+	ldaa	#2
+	inca
+	rts
+
+	; INC/DEC would set V, unlike loads.
+	ldaa	#127
+	staa	value
+	ldaa	#128
+	rts
+
+	ldab	#128
+	stab	value
+	ldab	#127
+	rts

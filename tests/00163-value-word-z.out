@@ -49,7 +49,7 @@ L5:
 	ldx	ptr
 	tsx
 	bne	L6
-	tba
+	clra
 L6:
 	rts
 

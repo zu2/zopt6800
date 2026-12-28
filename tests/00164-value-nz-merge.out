@@ -7,7 +7,7 @@ L1:
 	ldaa	value
 L2:
 	bne	L3
-	ldab	value
+	clrb
 L3:
 	rts
 
@@ -36,7 +36,7 @@ L7:
 	pula
 L8:
 	bne	L9
-	ldab	value
+	clrb
 L9:
 	rts
 

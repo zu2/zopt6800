@@ -25,7 +25,7 @@
 	stab	a
 	decb
 	stab	b
-	incb
+	clrb
 	adca	#0
 	rts
 

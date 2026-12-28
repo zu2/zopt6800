@@ -1,7 +1,7 @@
 	; TST without a register holding the memory byte.
 	tst	value
 	bne	L1
-	ldaa	value
+	clra
 L1:
 	rts
 

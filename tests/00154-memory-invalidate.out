@@ -11,8 +11,7 @@
 	ldab	#1
 	stab	value
 	dec	value
-	cmpb	#1
-	decb
+	clrb
 	stab	result
 	rts
 

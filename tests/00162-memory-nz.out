@@ -3,7 +3,7 @@
 	pula
 	pulb
 	bne	L1
-	ldaa	value
+	clra
 L1:
 	rts
 

@@ -81,7 +81,7 @@ L16:
 	rts
 
 	bcs	L18
-	ldaa	#0
+	clra
 	bra	L19
 L18:
 	ldaa	#1
