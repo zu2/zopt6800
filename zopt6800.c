@@ -3713,10 +3713,12 @@ static bool simplify_branches(Program *prog)
   return changed;
 }
 
-// Simplify one branch, then repeat register analysis.
 static bool simplify_known_branches(Program *prog)
 {
-  for (Line *line = prog->head; line; line = line->next) {
+  bool changed = false;
+  Line *next;
+  for (Line *line = prog->head; line; line = next) {
+    next = line->next;
     Flow flow = instructions[line->op].flow;
     if ((flow != BXX && flow != JXX) || !line->target || is_register_barrier(line)) {
       continue;
@@ -3732,9 +3734,9 @@ static bool simplify_known_branches(Program *prog)
       line->op = op;
       line->mode = address_mode(op, line->operand);
     }
-    return true;
+    changed = true;
   }
-  return false;
+  return changed;
 }
 
 static bool remove_unused_labels(Program *prog)
