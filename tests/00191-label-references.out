@@ -1,0 +1,5 @@
+	ldaa	#1
+	staa	first
+	ldx	#0
+	staa	second
+	rts

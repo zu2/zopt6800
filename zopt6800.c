@@ -19,34 +19,8 @@ typedef enum {
   MODE_LINT,
 } Mode;
 
-typedef struct {
-  Mode mode;
-  int move_tsx;
-} Options;
-
-static Options options = {
-  .mode = MODE_OPTIMIZE,
-  .move_tsx = 1,
-};
-
-static Options command_options = {
-  .move_tsx = -1,
-};
-
-static bool set_option(Options *opts, const char *name, const char *value)
-{
-  if (strcmp(name, "move-tsx")) {
-    return false;
-  }
-  if (!strcmp(value, "on")) {
-    opts->move_tsx = 1;
-  } else if (!strcmp(value, "off")) {
-    opts->move_tsx = 0;
-  } else {
-    return false;
-  }
-  return true;
-}
+static Mode mode = MODE_OPTIMIZE;
+static bool move_tsx = true;
 
 typedef struct Line Line;
 typedef struct Call Call;
@@ -55,6 +29,7 @@ typedef enum {
   BASE_NONE,
   BASE_SYMBOL,
   BASE_SP,
+  BASE_X,
 } ExprBase;
 
 typedef struct {
@@ -63,11 +38,6 @@ typedef struct {
   uint16_t value;
   ExprBase base;
 } WordExpr;
-
-typedef struct {
-  WordExpr expr;
-  bool indexed;
-} Address;
 
 typedef enum {
   BYTE_NONE,
@@ -82,7 +52,7 @@ typedef struct {
 } ByteExpr;
 
 typedef struct {
-  Address addr;
+  WordExpr addr;
   int size;
 } MemoryRange;
 
@@ -106,7 +76,7 @@ typedef struct {
   Bits bits;
   int nz;  // N/Z matching this byte
   int nlocations;
-  Address locations[MAX_LOCATIONS];
+  WordExpr locations[MAX_LOCATIONS];
 } Value;
 
 typedef struct {
@@ -636,10 +606,18 @@ static void read_directive(char *p, const char *path, int lineno)
   }
   char *directive = strtok(p, " \t");
   char *value = strtok(NULL, " \t");
-  if (!value || strtok(NULL, " \t") || !set_option(&options, directive + 2, value)) {
-    fprintf(stderr, "%s:%d: invalid flag directive\n", path, lineno);
-    exit(1);
+  if (!strcmp(directive, ";@move-tsx") && value && !strtok(NULL, " \t")) {
+    if (!strcmp(value, "on")) {
+      move_tsx = true;
+      return;
+    }
+    if (!strcmp(value, "off")) {
+      move_tsx = false;
+      return;
+    }
   }
+  fprintf(stderr, "%s:%d: invalid flag directive\n", path, lineno);
+  exit(1);
 }
 
 static Rule *read_rule_file(const char *path)
@@ -851,17 +829,6 @@ static bool is_resolvable_label(Line *line)
   return line->op == OP_LABEL && !*skip_symbol(line->label);
 }
 
-static void set_target(Line *line, Line *target)
-{
-  if (line->target) {
-    line->target->branch_count--;
-  }
-  line->target = target;
-  if (target) {
-    target->branch_count++;
-  }
-}
-
 static void resolve_reference(Line *line, Line *label)
 {
   Flow flow = instructions[line->op].flow;
@@ -869,7 +836,8 @@ static void resolve_reference(Line *line, Line *label)
   if (line->op == OP_EXPORT) {
     label->export_line = line;
   } else if (flow == BXX || flow == JXX || flow == JUMP) {
-    set_target(line, label);
+    line->target = label;
+    label->branch_count++;
   } else {
     label->has_other_refs = true;
   }
@@ -918,6 +886,10 @@ static void resolve_labels(Line *head)
 {
   size_t count = 0;
   for (Line *line = head; line; line = line->next) {
+    line->target = NULL;
+    line->branch_count = 0;
+    line->has_other_refs = false;
+    line->export_line = NULL;
     if (is_resolvable_label(line)) {
       count++;
     }
@@ -1130,7 +1102,7 @@ static void remove_instruction(Program *prog, Line *line)
   assert(line->op != OP_NONE && line->op != OP_LABEL);
   assert(instructions[line->op].flow != DIRECTIVE);
 
-  set_target(line, NULL);
+  line->target = NULL;
   if (*line->comment) {
     line->operand = "";
     line->op = OP_NONE;
@@ -1296,41 +1268,34 @@ static bool parse_imm16(const Line *line, WordExpr *expr)
 
 // Memory addresses and access sizes
 
-static bool parse_address(const Line *line, Address *addr)
+static bool parse_address(const Line *line, WordExpr *addr)
 {
   const char *p = line->operand;
-  addr->indexed = line->mode == INDEXED;
-  if (!addr->indexed && line->mode != DIRECT && line->mode != EXTENDED) {
+  if (line->mode != INDEXED && line->mode != DIRECT && line->mode != EXTENDED) {
     return false;
   }
   if (line->mode == DIRECT && *p == '@') {
     p++;
   }
 
-  const char *end = parse_expr(p, &addr->expr);
+  const char *end = parse_expr(p, addr);
   if (!end) {
     return false;
   }
-  if (addr->indexed) {
-    return addr->expr.base == BASE_NONE && addr->expr.value <= 255 && !strcasecmp(end, ",x");
+  if (line->mode == INDEXED) {
+    if (addr->base != BASE_NONE || addr->value > 255 || strcasecmp(end, ",x")) {
+      return false;
+    }
+    addr->base = BASE_X;
+    return true;
   }
   return !*end;
 }
 
-static Address next_byte(Address addr)
+static WordExpr next_byte(WordExpr addr)
 {
-  addr.expr.value++;
+  addr.value++;
   return addr;
-}
-
-static bool same_base(Address a, Address b)
-{
-  return a.indexed == b.indexed && same_word_base(a.expr, b.expr);
-}
-
-static bool same_address(Address a, Address b)
-{
-  return a.indexed == b.indexed && same_word_expr(a.expr, b.expr);
 }
 
 // Register values
@@ -1470,28 +1435,27 @@ static bool x_is_sp_plus_1(const Registers *regs)
   return get_x_sp_offset(regs, &offset) && offset == 1;
 }
 
-static Address resolve_address(Address addr, const Registers *regs)
+static WordExpr resolve_address(WordExpr addr, const Registers *regs)
 {
   // LDX #_a-1, LDAB 1,X -> _a
   WordExpr x;
-  if (addr.indexed
+  if (addr.base == BASE_X
       && get_word_expr(value_of(regs, XH), value_of(regs, XL), &x)
       && x.base != BASE_SP) {
-    x.value += addr.expr.value;
-    addr.expr = x;
-    addr.indexed = false;
+    x.value += addr.value;
+    return x;
   }
   return addr;
 }
 
-static bool parse_location(const Line *line, Address *addr)
+static bool parse_location(const Line *line, WordExpr *addr)
 {
   if (!parse_address(line, addr)) {
     return false;
   }
-  Address resolved = resolve_address(*addr, &line->before);
+  WordExpr resolved = resolve_address(*addr, &line->before);
   // Leave numeric absolute addresses alone.
-  return resolved.indexed || resolved.expr.base == BASE_SYMBOL;
+  return resolved.base == BASE_X || resolved.base == BASE_SYMBOL;
 }
 
 static bool parse_memory_range(const Line *line, MemoryRange *range)
@@ -1515,34 +1479,34 @@ static bool parse_memory_range(const Line *line, MemoryRange *range)
   return true;
 }
 
-static bool is_stack_address(Address addr, const Registers *regs)
+static bool is_stack_address(WordExpr addr, const Registers *regs)
 {
   int offset;
-  return addr.indexed && get_x_sp_offset(regs, &offset)
-      && (int16_t)(offset + addr.expr.value) >= 1;
+  return addr.base == BASE_X && get_x_sp_offset(regs, &offset)
+      && (int16_t)(offset + addr.value) >= 1;
 }
 
 static bool may_overlap(MemoryRange first, MemoryRange second, const Registers *regs)
 {
-  Address a = resolve_address(first.addr, regs);
-  Address b = resolve_address(second.addr, regs);
-  if (same_base(a, b)) {
+  WordExpr a = resolve_address(first.addr, regs);
+  WordExpr b = resolve_address(second.addr, regs);
+  if (same_word_base(a, b)) {
     // STX _a-1 also writes _a.
-    return (uint16_t)(b.expr.value - a.expr.value) < first.size
-        || (uint16_t)(a.expr.value - b.expr.value) < second.size;
+    return (uint16_t)(b.value - a.value) < first.size
+        || (uint16_t)(a.value - b.value) < second.size;
   }
 
-  if ((a.expr.base == BASE_SYMBOL && is_stack_address(b, regs))
-      || (b.expr.base == BASE_SYMBOL && is_stack_address(a, regs))) {
+  if ((a.base == BASE_SYMBOL && is_stack_address(b, regs))
+      || (b.base == BASE_SYMBOL && is_stack_address(a, regs))) {
     return false;
   }
 
-  if (a.expr.base != BASE_SYMBOL || b.expr.base != BASE_SYMBOL || !noalias_prefix) {
+  if (a.base != BASE_SYMBOL || b.base != BASE_SYMBOL || !noalias_prefix) {
     return true;
   }
   size_t len = strlen(noalias_prefix);
-  return strncmp(a.expr.symbol, noalias_prefix, len)
-      && strncmp(b.expr.symbol, noalias_prefix, len);
+  return strncmp(a.symbol, noalias_prefix, len)
+      && strncmp(b.symbol, noalias_prefix, len);
 }
 
 // Immediate values and memory locations
@@ -1556,10 +1520,10 @@ static bool has_byte_expr(const Value *v, ByteExpr expr)
   return number_of(v->bits) == expr.word.value;
 }
 
-static bool has_location(const Value *v, Address addr)
+static bool has_location(const Value *v, WordExpr addr)
 {
   for (int i = 0; i < v->nlocations; i++) {
-    if (same_address(v->locations[i], addr)) {
+    if (same_word_expr(v->locations[i], addr)) {
       return true;
     }
   }
@@ -1577,7 +1541,7 @@ static int find_byte_expr(const Registers *regs, ByteExpr expr)
   return -1;
 }
 
-static int find_location(const Registers *regs, Address addr)
+static int find_location(const Registers *regs, WordExpr addr)
 {
   for (int i = 0; i < MAX_VALUES; i++) {
     const Value *v = &regs->values[i];
@@ -1601,20 +1565,20 @@ static void add_byte_expr(Value *v, ByteExpr expr)
   }
 }
 
-static void add_location(Value *v, Address addr, const Registers *before)
+static void add_location(Value *v, WordExpr addr, const Registers *before)
 {
   if (v->nlocations == MAX_LOCATIONS || has_location(v, addr)) {
     return;
   }
   int offset;
-  if (addr.indexed && get_x_sp_offset(before, &offset)
-      && (int16_t)(offset + addr.expr.value) < 1) {
+  if (addr.base == BASE_X && get_x_sp_offset(before, &offset)
+      && (int16_t)(offset + addr.value) < 1) {
     return;
   }
   v->locations[v->nlocations++] = addr;
 }
 
-static Value location_value(const Registers *regs, Address addr)
+static Value location_value(const Registers *regs, WordExpr addr)
 {
   int i = find_location(regs, addr);
   if (i >= 0) {
@@ -1646,7 +1610,7 @@ static Value byte_value(const Registers *regs, const Line *line)
       return expr_value(regs, imm);
     }
   } else {
-    Address addr;
+    WordExpr addr;
     if (parse_location(line, &addr)) {
       return location_value(regs, addr);
     }
@@ -1664,7 +1628,7 @@ static void word_value(const Registers *regs, const Line *line, Value word[2])
       return;
     }
   } else {
-    Address addr;
+    WordExpr addr;
     if (parse_location(line, &addr)) {
       word[0] = location_value(regs, addr);
       word[1] = location_value(regs, next_byte(addr));
@@ -1730,8 +1694,8 @@ static void invalidate_indexed(Value *v)
 {
   int n = 0;
   for (int i = 0; i < v->nlocations; i++) {
-    Address loc = v->locations[i];
-    if (!loc.indexed) {
+    WordExpr loc = v->locations[i];
+    if (loc.base != BASE_X) {
       v->locations[n++] = loc;
     }
   }
@@ -1748,9 +1712,9 @@ static void release_stack(Value *v, const Registers *before)
 
   int n = 0;
   for (int i = 0; i < v->nlocations; i++) {
-    Address loc = v->locations[i];
+    WordExpr loc = v->locations[i];
     // INS and PUL release the byte at the old SP + 1.
-    if (loc.indexed && (int16_t)(offset + loc.expr.value) <= 1) {
+    if (loc.base == BASE_X && (int16_t)(offset + loc.value) <= 1) {
       continue;
     }
     v->locations[n++] = loc;
@@ -1772,7 +1736,7 @@ static void invalidate_store(Value *v, MemoryRange store,
   v->nlocations = n;
 }
 
-static Value *record_memory(Registers *regs, Address addr, Bits bits)
+static Value *record_memory(Registers *regs, WordExpr addr, Bits bits)
 {
   int i = find_location(regs, addr);
   if (i >= 0) {
@@ -1873,7 +1837,7 @@ static void record_byte_expr(Registers *regs, int reg, ByteExpr expr)
   add_byte_expr(v, expr);
 }
 
-static void record_location(Registers *regs, int reg, Address addr)
+static void record_location(Registers *regs, int reg, WordExpr addr)
 {
   Value *v = mutable_value(regs, reg);
   int i = find_location(regs, addr);
@@ -1894,7 +1858,7 @@ static void record_byte(Registers *regs, int reg, const Line *line)
     return;
   }
 
-  Address addr;
+  WordExpr addr;
   if (parse_location(line, &addr)) {
     record_location(regs, reg, addr);
   }
@@ -1916,7 +1880,7 @@ static void record_word(Registers *regs, int high_reg, int low_reg, const Line *
     return;
   }
 
-  Address addr;
+  WordExpr addr;
   if (parse_location(line, &addr)) {
     record_location(regs, high_reg, addr);
     record_location(regs, low_reg, next_byte(addr));
@@ -2426,8 +2390,8 @@ static int unchanged_nz(const Registers *before, const Registers *regs, int chan
     }
 
     for (int j = 0; j < v->nlocations; j++) {
-      Address addr = v->locations[j];
-      if (addr.indexed && (changes & (X | S))) {
+      WordExpr addr = v->locations[j];
+      if (addr.base == BASE_X && (changes & (X | S))) {
         continue;
       }
       int k = find_location(before, addr);
@@ -2481,8 +2445,8 @@ static bool same_operand(const Line *a, const Line *b)
     ByteExpr x, y;
     return parse_imm8(a, &x) && parse_imm8(b, &y) && same_byte_expr(x, y);
   }
-  Address x, y;
-  return parse_location(a, &x) && parse_location(b, &y) && same_address(x, y);
+  WordExpr x, y;
+  return parse_location(a, &x) && parse_location(b, &y) && same_word_expr(x, y);
 }
 
 static bool same_compare(const Registers *regs, const Line *line)
@@ -2721,7 +2685,7 @@ static bool execute(Registers *regs, Line *line)
     regs->z_words |= nz_regs & (X | S);
   }
   if (line->op == OP_TST) {
-    Address addr;
+    WordExpr addr;
     if (parse_location(line, &addr)) {
       Value *v = record_memory(regs, addr, (Bits){0});
       if (v) {
@@ -3226,7 +3190,7 @@ static void analyze_registers(Line *head)
 
 static bool analyze_liveness_lines(Line *tail, int live_at_return)
 {
-  int unknown = options.mode == MODE_LINT ? 0 : ALL;
+  int unknown = mode == MODE_LINT ? 0 : ALL;
   int live = unknown;
   bool changed = false;
 
@@ -3286,7 +3250,7 @@ static bool same_saved(Saved a, Saved b)
     return false;
   }
   if (a.kind == SAVE_MEM) {
-    return a.memory.size == b.memory.size && same_address(a.memory.addr, b.memory.addr);
+    return a.memory.size == b.memory.size && same_word_expr(a.memory.addr, b.memory.addr);
   }
   return a.reg == b.reg;
 }
@@ -3330,7 +3294,7 @@ static Saved saved_before(const Line *line, Saved saved)
     if (!may_overlap(store, saved.memory, &line->before)) {
       return saved;
     }
-    if (store.size == saved.memory.size && same_address(store.addr, saved.memory.addr)
+    if (store.size == saved.memory.size && same_word_expr(store.addr, saved.memory.addr)
         && (op == OP_STAA || op == OP_STAB || op == OP_STX)) {
       return (Saved){ .kind = SAVE_REG, .reg = instructions[op].read_mask };
     }
@@ -3535,7 +3499,7 @@ static Line *follow_jumps(Line *label)
 static void redirect_jump(Line *line, Line *target)
 {
   line->operand = target->label;
-  set_target(line, target);
+  line->target = target;
 }
 
 static bool resolve_jump_chains(Program *prog)
@@ -3601,20 +3565,7 @@ static bool try_merge_branches(Program *prog, Line *second)
       return true;
     }
   } else {
-    if (q == OP_BRA) {
-      return false;
-    }
-    op = or_branch_conditions(p, q);
-    if (op == p) {
-      remove_instruction(prog, second);
-      return true;
-    }
-    // JMP may be one byte longer than Jxx.
-    if (op != OP_BRA || (long_form && !is_branch_in_range(second))) {
-      return false;
-    }
-    second->op = OP_BRA;
-    return true;
+    return false;
   }
 
   if (long_form) {
@@ -3696,10 +3647,7 @@ static bool merge_compares(Program *prog)
 static bool simplify_branches(Program *prog)
 {
   bool changed = remove_branches_to_next(prog);
-  if (resolve_jump_chains(prog)) {
-    remove_branches_to_next(prog);
-    changed = true;
-  }
+  changed |= resolve_jump_chains(prog);
 
   Line *next;
   for (Line *line = prog->head; line; line = next) {
@@ -3808,13 +3756,13 @@ static bool overwritten_store(const Line *line)
         || p->op == OP_STX || p->op == OP_STS || p->op == OP_CLR;
     for (int i = 0; i < store.size; i++) {
       if (!(remaining & (1 << i))) continue;
-      Address addr = store.addr;
-      addr.expr.value += i;
+      WordExpr addr = store.addr;
+      addr.value += i;
       if (!may_overlap((MemoryRange){addr, 1}, range, regs)) continue;
       if (!store_only) return false;
-      Address a = resolve_address(addr, regs);
-      Address b = resolve_address(range.addr, regs);
-      if (same_base(a, b) && (uint16_t)(a.expr.value - b.expr.value) < range.size) {
+      WordExpr a = resolve_address(addr, regs);
+      WordExpr b = resolve_address(range.addr, regs);
+      if (same_word_base(a, b) && (uint16_t)(a.value - b.value) < range.size) {
         remaining &= ~(1 << i);
       }
     }
@@ -3837,7 +3785,7 @@ static bool is_redundant_instruction(const Line *line)
     return false;
   }
 
-  Address addr;
+  WordExpr addr;
   return line->mode == INHERENT
       || line->mode == IMMEDIATE
       || parse_location(line, &addr);
@@ -4056,11 +4004,11 @@ static Line *find_tsx_end(Line *tsx, int delta)
       return NULL;
     }
     if (p->mode == INDEXED) {
-      Address addr;
+      WordExpr addr;
       if (!parse_address(p, &addr)) {
         return NULL;
       }
-      int offset = addr.expr.value + delta;
+      int offset = addr.value + delta;
       if (offset < 0 || offset > 255) {
         return NULL;
       }
@@ -4093,12 +4041,12 @@ static bool remove_tsx(Program *prog)
       if (p->mode != INDEXED) {
         continue;
       }
-      Address addr;
+      WordExpr addr;
       if (!parse_address(p, &addr)) {
         abort();
       }
       char buf[16];
-      snprintf(buf, sizeof(buf), "%d,x", addr.expr.value + delta);
+      snprintf(buf, sizeof(buf), "%d,x", addr.value + delta);
       p->operand = strdup(buf);
       if (!p->operand) {
         perror("strdup");
@@ -4168,7 +4116,7 @@ static bool remove_stack_transfer(Program *prog)
 static Line *find_transfer_source(Line *load, MemoryRange src, MemoryRange dst)
 {
   const Registers *regs = &load->before;
-  Address from = resolve_address(src.addr, regs);
+  WordExpr from = resolve_address(src.addr, regs);
 
   for (Line *p = load->prev; p; p = p->prev) {
     const Instruction *ins = &instructions[p->op];
@@ -4185,7 +4133,7 @@ static Line *find_transfer_source(Line *load, MemoryRange src, MemoryRange dst)
       break;
     }
     if ((p->op == OP_LDAA || p->op == OP_LDAB || p->op == OP_STAA || p->op == OP_STAB)
-        && same_address(resolve_address(range.addr, regs), from)) {
+        && same_word_expr(resolve_address(range.addr, regs), from)) {
       return p;
     }
     if ((ins->write_mask & MEM) && may_overlap(range, src, regs)) {
@@ -4379,9 +4327,8 @@ static void optimize(Program *prog)
   // Repeat analysis after each transformation.
   for (;;) {
     // Simplify branches before data flow analysis.
-    bool changed = simplify_branches(prog);
-    changed |= remove_unused_labels(prog);
-    if (changed) {
+    resolve_labels(prog->head);
+    if (simplify_branches(prog) || remove_unused_labels(prog)) {
       continue;
     }
 
@@ -4397,7 +4344,7 @@ static void optimize(Program *prog)
       continue;
     }
 
-    if (options.move_tsx) {
+    if (move_tsx) {
       Line *tsx = find_movable_tsx(prog->head);
       if (tsx) {
         move_tsx_before_label(prog, tsx);
@@ -4448,13 +4395,13 @@ static void dump_register_state(const Line *line)
         printf("|%s=%u", name, (unsigned)value);
       }
       for (int j = list[i]->nlocations - 1; j >= 0; j--) {
-        Address loc = list[i]->locations[j];
-        if (loc.indexed) {
-          printf("|%s=[%u,x]", name, (unsigned)loc.expr.value);
+        WordExpr loc = list[i]->locations[j];
+        if (loc.base == BASE_X) {
+          printf("|%s=[%u,x]", name, (unsigned)loc.value);
         } else {
-          printf("|%s=[%.*s", name, (int)loc.expr.len, loc.expr.symbol);
-          if (loc.expr.value) {
-            printf("%+d", (int16_t)loc.expr.value);
+          printf("|%s=[%.*s", name, (int)loc.len, loc.symbol);
+          if (loc.value) {
+            printf("%+d", (int16_t)loc.value);
           }
           putchar(']');
         }
@@ -4504,7 +4451,7 @@ static void usage(void)
   exit(2);
 }
 
-static void parse_options(int argc, char **argv)
+static int parse_options(int argc, char **argv)
 {
   static const struct option long_options[] = {
     {"dump-registers", no_argument, NULL, 'R'},
@@ -4514,47 +4461,46 @@ static void parse_options(int argc, char **argv)
   };
 
   bool conflict = false;
+  int move_tsx_option = -1;
   int c;
   while ((c = getopt_long(argc, argv, "f:", long_options, NULL)) != -1) {
-    Mode mode;
+    Mode selected;
     switch (c) {
     case 'l':
-      mode = MODE_LINT;
+      selected = MODE_LINT;
       break;
     case 'R':
-      mode = MODE_DUMP_REGISTERS;
+      selected = MODE_DUMP_REGISTERS;
       break;
     case 'd':
-      mode = MODE_DUMP;
+      selected = MODE_DUMP;
       break;
-    case 'f': {
-      const char *name = optarg;
-      const char *value = "on";
-      if (!strncmp(name, "no-", 3)) {
-        name += 3;
-        value = "off";
-      }
-      if (!set_option(&command_options, name, value)) {
+    case 'f':
+      if (!strcmp(optarg, "move-tsx")) {
+        move_tsx_option = 1;
+      } else if (!strcmp(optarg, "no-move-tsx")) {
+        move_tsx_option = 0;
+      } else {
         usage();
       }
       continue;
-    }
     default:
       usage();
     }
-    if (options.mode != MODE_OPTIMIZE && options.mode != mode) {
+    if (mode != MODE_OPTIMIZE && mode != selected) {
       conflict = true;
     }
-    options.mode = mode;
+    mode = selected;
   }
   if (conflict) {
     usage();
   }
+  return move_tsx_option;
 }
 
 int main(int argc, char **argv)
 {
-  parse_options(argc, argv);
+  int move_tsx_option = parse_options(argc, argv);
   for (int i = optind; i < argc; i++) {
     if (access(argv[i], R_OK) < 0) {
       perror(argv[i]);
@@ -4568,7 +4514,7 @@ int main(int argc, char **argv)
   mark_locked_lines(prog.head);
   for (int i = optind; i < argc; i++) {
     Rule *rules = read_rule_file(argv[i]);
-    if (!rules || options.mode == MODE_LINT) {
+    if (!rules || mode == MODE_LINT) {
       continue;
     }
     int pass = 0;
@@ -4579,12 +4525,14 @@ int main(int argc, char **argv)
       }
     }
   }
-  if (command_options.move_tsx != -1) {
-    options.move_tsx = command_options.move_tsx;
+  if (move_tsx_option != -1) {
+    move_tsx = move_tsx_option;
   }
-  resolve_labels(prog.head);
+  if (mode != MODE_OPTIMIZE) {
+    resolve_labels(prog.head);
+  }
 
-  switch (options.mode) {
+  switch (mode) {
   case MODE_LINT:
     return lint(&prog);
   case MODE_DUMP_REGISTERS:
