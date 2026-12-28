@@ -188,8 +188,8 @@ typedef struct {
   const char *name;
   int size[MODE_COUNT];
   int cycles[MODE_COUNT];
-  int read;
-  int write;
+  int read_mask;
+  int write_mask;
   Flow flow;
   int clear;  // CCR bits always cleared
   int set;    // CCR bits always set

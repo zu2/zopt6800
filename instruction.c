@@ -7,7 +7,7 @@
 // Both arrays use inherent, immediate, direct, indexed, extended, relative.
 // WAI counts cycles up to the wait. Jxx counts the 5-byte form, not taken.
 const Instruction instructions[OP_COUNT] = {
-  //            name    size           cycles         read         write
+  //            name    size           cycles         read mask    write mask
   [OP_NONE] = {.name = ""},
   [OP_LABEL] = {.name = ""},
   [OP_NOP]  = {"nop",  {1,0,0,0,0,0}, {2,0,0,0,0,0}, 0,           0},
@@ -282,7 +282,7 @@ unsigned known_conditions(const Conditions *c)
 {
   unsigned known = c->branches;
   for (Opcode op = OP_BCC; op <= OP_BPL; op += 2) {
-    int flag = instructions[op].read;
+    int flag = instructions[op].read_mask;
     if (c->clear & flag) {
       known |= branch_bit(op);
     }
@@ -296,7 +296,7 @@ unsigned known_conditions(const Conditions *c)
 unsigned keep_branches(unsigned known, int keeps)
 {
   for (Opcode op = OP_BHI; op <= OP_BLE; op++) {
-    if (instructions[op].read & ~keeps) {
+    if (instructions[op].read_mask & ~keeps) {
       known &= ~branch_bit(op);
     }
   }
@@ -321,9 +321,9 @@ Opcode simplify_branch(Opcode op, unsigned known)
     result = OP_BRA;
   } else {
     for (Opcode p = OP_BHI; p <= OP_BLE; p++) {
-      int read = instructions[p].read;
-      if (read == instructions[result].read
-          || (read & ~instructions[result].read)) {
+      int flag_mask = instructions[p].read_mask;
+      if (flag_mask == instructions[result].read_mask
+          || (flag_mask & ~instructions[result].read_mask)) {
         continue;
       }
       if ((taken & branch_bit(p))
@@ -353,7 +353,7 @@ bool record_conditions(Conditions *c, unsigned known)
   for (Opcode op = OP_BCC; op <= OP_BPL; op += 2) {
     unsigned a = branch_bit(op);
     unsigned b = branch_bit(invert_branch(op));
-    int flag = instructions[op].read;
+    int flag = instructions[op].read_mask;
     if (known & a) {
       c->clear |= flag;
     }
