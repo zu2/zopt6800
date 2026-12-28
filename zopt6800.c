@@ -2379,21 +2379,47 @@ static void record_nz(Registers *regs)
 
 static int unchanged_nz(const Registers *before, const Registers *regs, int changes)
 {
-  int nz = 0;
+  int keeps = 0;
   if (!(changes & A)) {
-    nz |= value_of(before, REG_A)->nz & value_of(regs, REG_A)->nz;
+    keeps |= REG_A;
   }
   if (!(changes & B)) {
-    nz |= value_of(before, REG_B)->nz & value_of(regs, REG_B)->nz;
+    keeps |= REG_B;
   }
   if (!(changes & X)) {
-    nz |= value_of(before, REG_XH)->nz & value_of(regs, REG_XH)->nz & N;
+    keeps |= REG_XH | REG_XL;
   }
   if (!(changes & S)) {
-    nz |= value_of(before, REG_SH)->nz & value_of(regs, REG_SH)->nz & N;
+    keeps |= REG_SH | REG_SL;
   }
-  if (before->z_words & regs->z_words & ~changes) {
-    nz |= Z;
+
+  int nz = (before->z_words & regs->z_words & ~changes) ? Z : 0;
+  for (int i = 0; i < MAX_VALUES; i++) {
+    const Value *v = &regs->values[i];
+    if (!v->nz) {
+      continue;
+    }
+
+    for (int reg = REG_A; reg <= REG_SL; reg <<= 1) {
+      if (v->regs & keeps & reg) {
+        nz |= v->nz & value_of(before, reg)->nz;
+      }
+    }
+
+    if (changes & MEM) {
+      continue;
+    }
+
+    for (int j = 0; j < v->nlocations; j++) {
+      Address addr = v->locations[j];
+      if (addr.indexed && (changes & (X | S))) {
+        continue;
+      }
+      int k = find_location(before, addr);
+      if (k >= 0) {
+        nz |= v->nz & before->values[k].nz;
+      }
+    }
   }
   return nz;
 }
@@ -2715,7 +2741,7 @@ static bool execute(Registers *regs, Line *line)
   regs->conditions.set |= ins->set | (alu.set & mask);
   record_nz(regs);
 
-  // TSTB / TSTB: N and Z still reflect the same B.
+  // N/Z may still describe an unchanged Value.
   if (changes & (N | Z)) {
     changes &= ~unchanged_nz(&before, regs, changes);
   }

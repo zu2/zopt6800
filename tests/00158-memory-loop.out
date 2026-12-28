@@ -2,7 +2,6 @@
 	clr	buf
 	clr	buf+1
 L1:
-	tst	buf
 	bne	L2
 	inc	buf
 	bra	L1
