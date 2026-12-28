@@ -1955,11 +1955,13 @@ static void record_x_sp_offset(Registers *regs, int offset)
   Value *h = mutable_value(regs, REG_XH);
   Value *l = mutable_value(regs, REG_XL);
   // One Value cannot hold both HIGH and LOW expressions.
-  if (h != l) {
-    WordExpr x = {.base = BASE_SP, .value = offset};
-    h->expr = high_byte(x);
-    l->expr = low_byte(x);
+  if (h == l) {
+    return;
   }
+  h->expr = (ByteExpr){0};
+  l->expr = (ByteExpr){0};
+  record_word_expr(regs, REG_XH, REG_XL,
+                   (WordExpr){.base = BASE_SP, .value = offset});
 }
 
 typedef struct {
@@ -2088,6 +2090,14 @@ static AluResult sub8(Bits a, Bits b, int borrow)
     r.clear |= Z;
   }
   return r;
+}
+
+static AluResult sub8_value(const Value *lhs, const Value *rhs, int borrow)
+{
+  if (lhs->regs & rhs->regs) {
+    return sub8(bits_of(0), bits_of(0), borrow);
+  }
+  return sub8(lhs->bits, rhs->bits, borrow);
 }
 
 static AluResult shift_result(Bits bits, int carry)
@@ -2277,10 +2287,7 @@ static AluResult byte_alu(const Registers *regs, const Line *line)
   case OP_SBCB:
   case OP_SBA:
   case OP_CBA:
-    if (same) {
-      return sub8(bits_of(0), bits_of(0), carry);
-    }
-    return sub8(a, b, carry);
+    return sub8_value(&lhs, &rhs, carry);
   case OP_ANDA:
   case OP_ANDB:
   case OP_BITA:
@@ -2301,23 +2308,14 @@ static AluResult byte_alu(const Registers *regs, const Line *line)
   }
 }
 
-static AluResult compare_byte(const Value *lhs, const Value *rhs)
-{
-  if ((lhs->regs & rhs->regs)
-      || (rhs->expr.part != BYTE_NONE && same_byte_expr(lhs->expr, rhs->expr))) {
-    return sub8(bits_of(0), bits_of(0), 0);
-  }
-  return sub8(lhs->bits, rhs->bits, 0);
-}
-
 static AluResult cpx_alu(const Registers *regs, const Line *line)
 {
   Value rhs[2] = {0};
   word_value(regs, line, rhs);
 
   // MC6800: N/V from XH - operand high, Z from both bytes.
-  AluResult h = compare_byte(value_of(regs, REG_XH), &rhs[0]);
-  AluResult l = compare_byte(value_of(regs, REG_XL), &rhs[1]);
+  AluResult h = sub8_value(value_of(regs, REG_XH), &rhs[0], 0);
+  AluResult l = sub8_value(value_of(regs, REG_XL), &rhs[1], 0);
   return word_flags(h, l);
 }
 
@@ -3071,7 +3069,7 @@ static bool record_compare(Registers *regs)
   case OP_CPX: {
     Value word[2] = {0};
     word_value(regs, cmp, word);
-    AluResult low = compare_byte(value_of(regs, REG_XL), &word[1]);
+    AluResult low = sub8_value(value_of(regs, REG_XL), &word[1], 0);
     // CPX: N/V compare XH, Z compares XH:XL.
     if (!(low.set & Z)) {
       known &= ~branch_bit(OP_BGT);
