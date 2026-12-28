@@ -92,15 +92,6 @@ typedef struct {
   MemoryRange memory;
 } Saved;
 
-enum {
-  REG_A  = 1 << 0,
-  REG_B  = 1 << 1,
-  REG_XH = 1 << 2,
-  REG_XL = 1 << 3,
-  REG_SH = 1 << 4,
-  REG_SL = 1 << 5,
-};
-
 #define MAX_VALUES 10
 #define MAX_LOCATIONS 16
 
@@ -128,12 +119,12 @@ typedef struct {
 
 static const Registers initial_registers = {
   .values = {
-    {.regs = REG_A},
-    {.regs = REG_B},
-    {.regs = REG_XH},
-    {.regs = REG_XL},
-    {.regs = REG_SH},
-    {.regs = REG_SL},
+    {.regs = A},
+    {.regs = B},
+    {.regs = XH},
+    {.regs = XL},
+    {.regs = SH},
+    {.regs = SL},
   },
 };
 
@@ -1022,13 +1013,27 @@ static int collect_calls(Line *head)
   return status;
 }
 
+static const struct {
+  int mask;
+  char name;
+} register_names[] = {
+  {A, 'A'},
+  {B, 'B'},
+  {X, 'X'},
+  {S, 'S'},
+  {H, 'H'},
+  {I, 'I'},
+  {N, 'N'},
+  {Z, 'Z'},
+  {V, 'V'},
+  {C, 'C'},
+};
+
 static void dump_register_mask(FILE *fp, int mask)
 {
-  const char *names = "ABXS  HINZVC";
-
-  for (int reg = A; reg; reg >>= 1, names++) {
-    if (mask & reg) {
-      fputc(*names, fp);
+  for (size_t i = 0; i < sizeof(register_names) / sizeof(register_names[0]); i++) {
+    if (mask & register_names[i].mask) {
+      fputc(register_names[i].name, fp);
     }
   }
 }
@@ -1402,10 +1407,14 @@ static Value *alloc_value(Registers *regs)
   abort();
 }
 
-static void new_value(Registers *regs, int reg)
+static void new_values(Registers *regs, int mask)
 {
-  mutable_value(regs, reg)->regs &= ~reg;
-  *alloc_value(regs) = (Value){.regs = reg};
+  for (int reg = A; reg >= SL; reg >>= 1) {
+    if (mask & reg) {
+      mutable_value(regs, reg)->regs &= ~reg;
+      *alloc_value(regs) = (Value){.regs = reg};
+    }
+  }
 }
 
 static void copy_register(Registers *regs, int dst, int src)
@@ -1455,7 +1464,7 @@ static bool get_word_expr(const Value *h, const Value *l, WordExpr *expr)
 static bool get_x_sp_offset(const Registers *regs, int *offset)
 {
   WordExpr x;
-  if (!get_word_expr(value_of(regs, REG_XH), value_of(regs, REG_XL), &x)
+  if (!get_word_expr(value_of(regs, XH), value_of(regs, XL), &x)
       || x.base != BASE_SP) {
     return false;
   }
@@ -1474,7 +1483,7 @@ static Address resolve_address(Address addr, const Registers *regs)
   // LDX #_a-1, LDAB 1,X -> _a
   WordExpr x;
   if (addr.indexed
-      && get_word_expr(value_of(regs, REG_XH), value_of(regs, REG_XL), &x)
+      && get_word_expr(value_of(regs, XH), value_of(regs, XL), &x)
       && x.base != BASE_SP) {
     x.value += addr.expr.value;
     addr.expr = x;
@@ -1658,25 +1667,25 @@ static bool same_register_value(const Registers *regs, const Line *line)
 {
   switch (line->op) {
   case OP_CLRA:
-    return number_of(value_of(regs, REG_A)->bits) == 0;
+    return number_of(value_of(regs, A)->bits) == 0;
   case OP_CLRB:
-    return number_of(value_of(regs, REG_B)->bits) == 0;
+    return number_of(value_of(regs, B)->bits) == 0;
   case OP_LDAA:
-    return byte_value(regs, line).regs & REG_A;
+    return byte_value(regs, line).regs & A;
   case OP_LDAB:
-    return byte_value(regs, line).regs & REG_B;
+    return byte_value(regs, line).regs & B;
   case OP_LDX:
   case OP_LDS: {
     Value word[2] = {0};
     word_value(regs, line, word);
     if (line->op == OP_LDX) {
-      return word_in_registers(word, REG_XH, REG_XL);
+      return word_in_registers(word, XH, XL);
     }
-    return word_in_registers(word, REG_SH, REG_SL);
+    return word_in_registers(word, SH, SL);
   }
   case OP_TAB:
   case OP_TBA:
-    return value_of(regs, REG_A) == value_of(regs, REG_B);
+    return value_of(regs, A) == value_of(regs, B);
   case OP_TSX:
   case OP_TXS:
     return x_is_sp_plus_1(regs);
@@ -1777,18 +1786,18 @@ static void store_memory(Registers *regs, const Line *line,
 
   switch (line->op) {
   case OP_STAA:
-    add_location(mutable_value(regs, REG_A), store.addr, before);
+    add_location(mutable_value(regs, A), store.addr, before);
     break;
   case OP_STAB:
-    add_location(mutable_value(regs, REG_B), store.addr, before);
+    add_location(mutable_value(regs, B), store.addr, before);
     break;
   case OP_STX:
-    add_location(mutable_value(regs, REG_XH), store.addr, before);
-    add_location(mutable_value(regs, REG_XL), next_byte(store.addr), before);
+    add_location(mutable_value(regs, XH), store.addr, before);
+    add_location(mutable_value(regs, XL), next_byte(store.addr), before);
     break;
   case OP_STS:
-    add_location(mutable_value(regs, REG_SH), store.addr, before);
-    add_location(mutable_value(regs, REG_SL), next_byte(store.addr), before);
+    add_location(mutable_value(regs, SH), store.addr, before);
+    add_location(mutable_value(regs, SL), next_byte(store.addr), before);
     break;
   default:
     if (store.size == 1 && (instructions[line->op].write & (N | Z))) {
@@ -1898,7 +1907,7 @@ static void record_word_arithmetic(Registers *regs, const Line *line)
   // A:B before ADDB/ADCA or SUBB/SBCA.
   const Registers *before = &prev->before;
   WordExpr lhs, rhs;
-  if (!get_word_expr(value_of(before, REG_A), value_of(before, REG_B), &lhs)) {
+  if (!get_word_expr(value_of(before, A), value_of(before, B), &lhs)) {
     return;
   }
   Value low = byte_value(before, prev);
@@ -1921,7 +1930,7 @@ static void record_word_arithmetic(Registers *regs, const Line *line)
     result = rhs.base != BASE_NONE ? (WordExpr){0} : lhs;
     result.value = lhs.value - rhs.value;
   }
-  record_word_expr(regs, REG_A, REG_B, result);
+  record_word_expr(regs, A, B, result);
 }
 
 // SP-relative expressions
@@ -1952,15 +1961,15 @@ static void invalidate_sp(Registers *regs)
 // TXS: X = SP+1, LDX addr / LDS addr: X = SP.
 static void record_x_sp_offset(Registers *regs, int offset)
 {
-  Value *h = mutable_value(regs, REG_XH);
-  Value *l = mutable_value(regs, REG_XL);
+  Value *h = mutable_value(regs, XH);
+  Value *l = mutable_value(regs, XL);
   // One Value cannot hold both HIGH and LOW expressions.
   if (h == l) {
     return;
   }
   h->expr = (ByteExpr){0};
   l->expr = (ByteExpr){0};
-  record_word_expr(regs, REG_XH, REG_XL,
+  record_word_expr(regs, XH, XL,
                    (WordExpr){.base = BASE_SP, .value = offset});
 }
 
@@ -2160,7 +2169,7 @@ static void record_sp_step(Registers *regs, const Registers *before,
     // BASE_SP refers to SP before execution.
     if (word.base == BASE_SP) {
       WordExpr sp;
-      if (get_word_expr(value_of(before, REG_SH), value_of(before, REG_SL), &sp)
+      if (get_word_expr(value_of(before, SH), value_of(before, SL), &sp)
           && sp.base != BASE_SP) {
         sp.value += word.value;
         word = sp;
@@ -2168,13 +2177,13 @@ static void record_sp_step(Registers *regs, const Registers *before,
     }
     if (word.base != BASE_SP) {
       word.value += inc ? 1 : -1;
-      record_word_expr(regs, REG_SH, REG_SL, word);
+      record_word_expr(regs, SH, SL, word);
     }
   }
   AluResult result[2];
   step_word(result, h->bits, l->bits, inc);
-  record_bits(mutable_value(regs, REG_SH), result[0].bits);
-  record_bits(mutable_value(regs, REG_SL), result[1].bits);
+  record_bits(mutable_value(regs, SH), result[0].bits);
+  record_bits(mutable_value(regs, SL), result[1].bits);
 }
 
 static AluResult byte_alu(const Registers *regs, const Line *line)
@@ -2187,7 +2196,7 @@ static AluResult byte_alu(const Registers *regs, const Line *line)
 
   int read = ins->read & (A | B);
   Value lhs = read
-      ? *value_of(regs, (read & A) ? REG_A : REG_B)
+      ? *value_of(regs, (read & A) ? A : B)
       : byte_value(regs, line);
   Bits a = lhs.bits;
   int carry = 0;
@@ -2257,7 +2266,7 @@ static AluResult byte_alu(const Registers *regs, const Line *line)
   }
 
   Value rhs = read == (A | B)
-      ? *value_of(regs, REG_B)
+      ? *value_of(regs, B)
       : byte_value(regs, line);
   Bits b = rhs.bits;
   bool same = lhs.regs & rhs.regs;
@@ -2314,8 +2323,8 @@ static AluResult cpx_alu(const Registers *regs, const Line *line)
   word_value(regs, line, rhs);
 
   // MC6800: N/V from XH - operand high, Z from both bytes.
-  AluResult h = sub8_value(value_of(regs, REG_XH), &rhs[0], 0);
-  AluResult l = sub8_value(value_of(regs, REG_XL), &rhs[1], 0);
+  AluResult h = sub8_value(value_of(regs, XH), &rhs[0], 0);
+  AluResult l = sub8_value(value_of(regs, XL), &rhs[1], 0);
   return word_flags(h, l);
 }
 
@@ -2350,12 +2359,12 @@ static bool record_word_nz(Registers *regs, int reg, int high, int low)
 static void record_nz(Registers *regs)
 {
   if (regs->z_words
-      && value_of(regs, REG_XH) == value_of(regs, REG_SH)
-      && value_of(regs, REG_XL) == value_of(regs, REG_SL)) {
+      && value_of(regs, XH) == value_of(regs, SH)
+      && value_of(regs, XL) == value_of(regs, SL)) {
     regs->z_words |= X | S;
   }
-  bool same_nz = record_word_nz(regs, X, REG_XH, REG_XL);
-  same_nz |= record_word_nz(regs, S, REG_SH, REG_SL);
+  bool same_nz = record_word_nz(regs, X, XH, XL);
+  same_nz |= record_word_nz(regs, S, SH, SL);
   for (int i = 0; i < MAX_VALUES; i++) {
     const Value *v = &regs->values[i];
     if (value_used(v) && v->nz) {
@@ -2377,20 +2386,6 @@ static void record_nz(Registers *regs)
 
 static int unchanged_nz(const Registers *before, const Registers *regs, int changes)
 {
-  int keeps = 0;
-  if (!(changes & A)) {
-    keeps |= REG_A;
-  }
-  if (!(changes & B)) {
-    keeps |= REG_B;
-  }
-  if (!(changes & X)) {
-    keeps |= REG_XH | REG_XL;
-  }
-  if (!(changes & S)) {
-    keeps |= REG_SH | REG_SL;
-  }
-
   int nz = (before->z_words & regs->z_words & ~changes) ? Z : 0;
   for (int i = 0; i < MAX_VALUES; i++) {
     const Value *v = &regs->values[i];
@@ -2398,8 +2393,8 @@ static int unchanged_nz(const Registers *before, const Registers *regs, int chan
       continue;
     }
 
-    for (int reg = REG_A; reg <= REG_SL; reg <<= 1) {
-      if (v->regs & keeps & reg) {
+    for (int reg = A; reg >= SL; reg >>= 1) {
+      if (v->regs & ~changes & reg) {
         nz |= v->nz & value_of(before, reg)->nz;
       }
     }
@@ -2441,12 +2436,12 @@ static void restrict_nz(Registers *regs)
   }
   if (regs->conditions.set & Z) {
     if (regs->z_words & X) {
-      record_bits(mutable_value(regs, REG_XH), zero);
-      record_bits(mutable_value(regs, REG_XL), zero);
+      record_bits(mutable_value(regs, XH), zero);
+      record_bits(mutable_value(regs, XL), zero);
     }
     if (regs->z_words & S) {
-      record_bits(mutable_value(regs, REG_SH), zero);
-      record_bits(mutable_value(regs, REG_SL), zero);
+      record_bits(mutable_value(regs, SH), zero);
+      record_bits(mutable_value(regs, SL), zero);
     }
   }
 }
@@ -2538,20 +2533,7 @@ static bool execute(Registers *regs, Line *line)
   regs->z_words &= (changes & Z) ? 0 : ~changes;
 
   // Separate changed registers from shared values.
-  if (changes & A) {
-    new_value(regs, REG_A);
-  }
-  if (changes & B) {
-    new_value(regs, REG_B);
-  }
-  if (changes & X) {
-    new_value(regs, REG_XH);
-    new_value(regs, REG_XL);
-  }
-  if (changes & S) {
-    new_value(regs, REG_SH);
-    new_value(regs, REG_SL);
-  }
+  new_values(regs, changes);
 
   // Indexed locations depend on the old X.
   if (changes & X) {
@@ -2579,23 +2561,23 @@ static bool execute(Registers *regs, Line *line)
   // Record instruction results.
   switch (line->op) {
   case OP_TAB:
-    copy_register(regs, REG_B, REG_A);
+    copy_register(regs, B, A);
     break;
   case OP_TBA:
-    copy_register(regs, REG_A, REG_B);
+    copy_register(regs, A, B);
     break;
   case OP_TSX: {
     AluResult word[2];
-    step_word(word, value_of(&before, REG_SH)->bits,
-              value_of(&before, REG_SL)->bits, true);
-    record_word_expr(regs, REG_XH, REG_XL, (WordExpr){.base = BASE_SP, .value = 1});
-    record_bits(mutable_value(regs, REG_XH), word[0].bits);
-    record_bits(mutable_value(regs, REG_XL), word[1].bits);
+    step_word(word, value_of(&before, SH)->bits,
+              value_of(&before, SL)->bits, true);
+    record_word_expr(regs, XH, XL, (WordExpr){.base = BASE_SP, .value = 1});
+    record_bits(mutable_value(regs, XH), word[0].bits);
+    record_bits(mutable_value(regs, XL), word[1].bits);
     break;
   }
   case OP_TXS:
     invalidate_sp(regs);
-    record_sp_step(regs, &before, REG_XH, REG_XL, false);
+    record_sp_step(regs, &before, XH, XL, false);
     record_x_sp_offset(regs, 1);
     break;
   case OP_ADCA:
@@ -2605,18 +2587,18 @@ static bool execute(Registers *regs, Line *line)
   case OP_INX:
   case OP_DEX: {
     bool inc = line->op == OP_INX;
-    const Value *h = value_of(&before, REG_XH);
-    const Value *l = value_of(&before, REG_XL);
+    const Value *h = value_of(&before, XH);
+    const Value *l = value_of(&before, XL);
     WordExpr word;
     if (get_word_expr(h, l, &word)) {
       word.value += inc ? 1 : -1;
-      record_word_expr(regs, REG_XH, REG_XL, word);
+      record_word_expr(regs, XH, XL, word);
     }
 
     AluResult result[2];
     step_word(result, h->bits, l->bits, inc);
-    record_bits(mutable_value(regs, REG_XH), result[0].bits);
-    record_bits(mutable_value(regs, REG_XL), result[1].bits);
+    record_bits(mutable_value(regs, XH), result[0].bits);
+    record_bits(mutable_value(regs, XL), result[1].bits);
 
     alu.clear |= result[1].clear & Z;
     // INX: X == $FFFF, DEX: X == $0001.
@@ -2632,24 +2614,24 @@ static bool execute(Registers *regs, Line *line)
   case OP_PSHA:
   case OP_PSHB:
     adjust_sp(regs, 1);
-    record_sp_step(regs, &before, REG_SH, REG_SL, false);
+    record_sp_step(regs, &before, SH, SL, false);
     break;
   case OP_INS:
   case OP_PULA:
   case OP_PULB:
     adjust_sp(regs, -1);
-    record_sp_step(regs, &before, REG_SH, REG_SL, true);
+    record_sp_step(regs, &before, SH, SL, true);
     break;
   case OP_LDAA:
-    record_byte(regs, REG_A, line);
+    record_byte(regs, A, line);
     break;
   case OP_LDAB:
-    record_byte(regs, REG_B, line);
+    record_byte(regs, B, line);
     break;
   case OP_LDX:
   case OP_LDS: {
-    int high = (writes & X) ? REG_XH : REG_SH;
-    int low = (writes & X) ? REG_XL : REG_SL;
+    int high = (writes & X) ? XH : SH;
+    int low = (writes & X) ? XL : SL;
 
     Value word[2] = {0};
     word_value(&before, line, word);
@@ -2668,7 +2650,7 @@ static bool execute(Registers *regs, Line *line)
       }
     }
     if ((writes & S) && line->mode != IMMEDIATE
-        && word_in_registers(word, REG_XH, REG_XL)) {
+        && word_in_registers(word, XH, XL)) {
       record_x_sp_offset(regs, 0);
     }
     break;
@@ -2678,10 +2660,10 @@ static bool execute(Registers *regs, Line *line)
   }
 
   if (writes & A) {
-    record_bits(mutable_value(regs, REG_A), alu.bits);
+    record_bits(mutable_value(regs, A), alu.bits);
   }
   if (writes & B) {
-    record_bits(mutable_value(regs, REG_B), alu.bits);
+    record_bits(mutable_value(regs, B), alu.bits);
   }
 
   // Registers matching N/Z.
@@ -2708,16 +2690,16 @@ static bool execute(Registers *regs, Line *line)
   }
   int flags = writes & (N | Z);
   if (nz & A) {
-    mutable_value(regs, REG_A)->nz |= flags;
+    mutable_value(regs, A)->nz |= flags;
   }
   if (nz & B) {
-    mutable_value(regs, REG_B)->nz |= flags;
+    mutable_value(regs, B)->nz |= flags;
   }
   if (nz & X) {
-    mutable_value(regs, REG_XH)->nz |= flags & N;
+    mutable_value(regs, XH)->nz |= flags & N;
   }
   if (nz & S) {
-    mutable_value(regs, REG_SH)->nz |= flags & N;
+    mutable_value(regs, SH)->nz |= flags & N;
   }
   if (flags & Z) {
     regs->z_words |= nz & (X | S);
@@ -2905,14 +2887,14 @@ static void record_equal(Registers *regs)
   switch (cmp->op) {
   case OP_CMPA:
   case OP_CMPB:
-    record_byte(regs, (ins->read & A) ? REG_A : REG_B, cmp);
+    record_byte(regs, (ins->read & A) ? A : B, cmp);
     break;
   case OP_CBA:
-    unify_values(mutable_value(regs, REG_A),
-                 mutable_value(regs, REG_B));
+    unify_values(mutable_value(regs, A),
+                 mutable_value(regs, B));
     break;
   case OP_CPX:
-    record_word(regs, REG_XH, REG_XL, cmp);
+    record_word(regs, XH, XL, cmp);
     break;
   case OP_BITA:
   case OP_BITB:
@@ -2938,7 +2920,7 @@ static void record_operand(Registers *regs, const Value *v)
 static void record_bit_test(Registers *regs)
 {
   const Line *cmp = regs->cmp;
-  Value *a = mutable_value(regs, cmp->op == OP_BITA ? REG_A : REG_B);
+  Value *a = mutable_value(regs, cmp->op == OP_BITA ? A : B);
   Value b = byte_value(regs, cmp);
   int clear = regs->conditions.clear & regs->cmp_flags;
   int set = regs->conditions.set & regs->cmp_flags;
@@ -3059,17 +3041,17 @@ static bool record_compare(Registers *regs)
   switch (cmp->op) {
   case OP_CMPA:
   case OP_CMPB:
-    lhs = mutable_value(regs, cmp->op == OP_CMPA ? REG_A : REG_B);
+    lhs = mutable_value(regs, cmp->op == OP_CMPA ? A : B);
     rhs = byte_value(regs, cmp);
     break;
   case OP_CBA:
-    lhs = mutable_value(regs, REG_A);
-    rhs = *value_of(regs, REG_B);
+    lhs = mutable_value(regs, A);
+    rhs = *value_of(regs, B);
     break;
   case OP_CPX: {
     Value word[2] = {0};
     word_value(regs, cmp, word);
-    AluResult low = sub8_value(value_of(regs, REG_XL), &word[1], 0);
+    AluResult low = sub8_value(value_of(regs, XL), &word[1], 0);
     // CPX: N/V compare XH, Z compares XH:XL.
     if (!(low.set & Z)) {
       known &= ~branch_bit(OP_BGT);
@@ -3078,7 +3060,7 @@ static bool record_compare(Registers *regs)
         && ((low.clear | regs->conditions.clear) & Z)) {
       known |= branch_bit(OP_BLT);
     }
-    lhs = mutable_value(regs, REG_XH);
+    lhs = mutable_value(regs, XH);
     rhs = word[0];
     break;
   }
@@ -3136,20 +3118,7 @@ static void execute_call(Registers *regs, const Call *call)
     return;
   }
 
-  if (!(keeps & A)) {
-    new_value(regs, REG_A);
-  }
-  if (!(keeps & B)) {
-    new_value(regs, REG_B);
-  }
-  if (!(keeps & X)) {
-    new_value(regs, REG_XH);
-    new_value(regs, REG_XL);
-  }
-  if (!(keeps & S)) {
-    new_value(regs, REG_SH);
-    new_value(regs, REG_SL);
-  }
+  new_values(regs, ~keeps);
   for (int i = 0; i < MAX_VALUES; i++) {
     regs->values[i].nlocations = 0;
     regs->values[i].nz &= keeps;
@@ -3408,7 +3377,8 @@ static bool analyze_saved_lines(Line *tail, int reg)
 static void lint_keeps(Program *prog, int keeps)
 {
   analyze_registers(prog->head);
-  for (int reg = A; reg; reg >>= 1) {
+  for (size_t i = 0; i < sizeof(register_names) / sizeof(register_names[0]); i++) {
+    int reg = register_names[i].mask;
     if (!(keeps & reg)) {
       continue;
     }
@@ -4263,11 +4233,11 @@ static Opcode shorter_load(const Line *line, const Value *src)
     }
   }
 
-  if (src->regs & (a ? REG_B : REG_A)) {
+  if (src->regs & (a ? B : A)) {
     return a ? OP_TBA : OP_TAB;
   }
 
-  int n = number_of(value_of(&line->before, a ? REG_A : REG_B)->bits);
+  int n = number_of(value_of(&line->before, a ? A : B)->bits);
   if (value < 0 || n < 0) {
     return INVALID_OPCODE;
   }
@@ -4415,9 +4385,9 @@ static void dump_register_state(const Line *line)
     const Registers *regs = &line->before;
     printf("%d|%s|%s", line->lineno, instructions[line->op].name, line->operand);
     const Value *list[] = {
-      value_of(regs, REG_A), value_of(regs, REG_B),
-      value_of(regs, REG_XH), value_of(regs, REG_XL),
-      value_of(regs, REG_SH), value_of(regs, REG_SL),
+      value_of(regs, A), value_of(regs, B),
+      value_of(regs, XH), value_of(regs, XL),
+      value_of(regs, SH), value_of(regs, SL),
     };
     const char *names[] = {"A", "B", "XH", "XL", "SH", "SL"};
     for (int i = 0; i < 6; i++) {
@@ -4439,7 +4409,7 @@ static void dump_register_state(const Line *line)
         }
       }
     }
-    if (value_of(regs, REG_A) == value_of(regs, REG_B)) {
+    if (value_of(regs, A) == value_of(regs, B)) {
       printf("|A=B");
     }
     int offset;
