@@ -1823,24 +1823,17 @@ static void unify_numbers(Registers *regs)
   }
 }
 
-static void record_number(Registers *regs, int reg, uint8_t value)
-{
-  record_bits(mutable_value(regs, reg), bits_of(value));
-}
-
 static void record_byte_expr(Registers *regs, int reg, ByteExpr expr)
 {
-  if (expr.word.base == BASE_NONE) {
-    record_number(regs, reg, expr.word.value);
-    return;
-  }
   Value *v = mutable_value(regs, reg);
-  int i = find_byte_expr(regs, expr);
-  if (i >= 0) {
-    unify_values(&regs->values[i], v);
-  } else {
-    add_byte_expr(v, expr);
+  if (expr.word.base != BASE_NONE) {
+    int i = find_byte_expr(regs, expr);
+    if (i >= 0) {
+      unify_values(&regs->values[i], v);
+      return;
+    }
   }
+  add_byte_expr(v, expr);
 }
 
 static void record_location(Registers *regs, int reg, Address addr)
@@ -1997,14 +1990,6 @@ static AluResult word_flags(AluResult h, AluResult l)
 {
   return (AluResult){.clear = (h.clear & (N | V)) | ((h.clear | l.clear) & Z),
                      .set = (h.set & (N | V)) | (h.set & l.set & Z)};
-}
-
-static AluResult alu_result(int value, int flags)
-{
-  AluResult r = alu_bits(bits_of(value));
-  r.clear |= HNZVC & ~(flags | r.set);
-  r.set |= flags;
-  return r;
 }
 
 static AluResult merge_alu(AluResult a, AluResult b)
@@ -2186,7 +2171,7 @@ static AluResult byte_alu(const Registers *regs, const Line *line)
 {
   const Instruction *ins = &instructions[line->op];
   AluResult unknown = {0};
-  if (!(ins->write & NZV)) {
+  if (!(ins->write & (A | B | CCR))) {
     return unknown;
   }
 
@@ -2201,6 +2186,13 @@ static AluResult byte_alu(const Registers *regs, const Line *line)
   }
 
   switch (line->op) {
+  case OP_TAP:
+    return (AluResult){.clear = a.clear & CCR, .set = a.set & CCR};
+  case OP_TPA:
+    return (AluResult){.bits = {
+      .clear = regs->conditions.clear & CCR,
+      .set = (regs->conditions.set & CCR) | 0xc0,
+    }};
   case OP_INCA:
   case OP_INCB:
   case OP_INC:
@@ -2236,6 +2228,8 @@ static AluResult byte_alu(const Registers *regs, const Line *line)
   case OP_RORB:
   case OP_ROR:
     return shift_right8(a, carry);
+  case OP_LDAA:
+  case OP_LDAB:
   case OP_TSTA:
   case OP_TSTB:
   case OP_TST:
@@ -2298,7 +2292,7 @@ static AluResult byte_alu(const Registers *regs, const Line *line)
   case OP_EORA:
   case OP_EORB:
     if (same) {
-      return alu_result(0, 0);
+      return alu_bits(bits_of(0));
     }
     return alu_bits((Bits){(a.clear & b.clear) | (a.set & b.set),
                            (a.clear & b.set) | (a.set & b.clear)});
@@ -2558,30 +2552,13 @@ static bool execute(Registers *regs, Line *line)
     store_memory(regs, line, &before, alu.bits);
   }
 
-  int clear = ins->clear;
-  int set = ins->set;
-
   // Record instruction results.
   switch (line->op) {
-  case OP_TAP: {
-    Bits a = value_of(&before, REG_A)->bits;
-    alu.clear = a.clear & CCR;
-    alu.set = a.set & CCR;
-    break;
-  }
-  case OP_TPA:
-    alu.bits.clear = before.conditions.clear & CCR;
-    alu.bits.set = (before.conditions.set & CCR) | 0xc0;
-    break;
   case OP_TAB:
-    if (changes & B) {
-      copy_register(regs, REG_B, REG_A);
-    }
+    copy_register(regs, REG_B, REG_A);
     break;
   case OP_TBA:
-    if (changes & A) {
-      copy_register(regs, REG_A, REG_B);
-    }
+    copy_register(regs, REG_A, REG_B);
     break;
   case OP_TSX: {
     AluResult word[2];
@@ -2617,13 +2594,13 @@ static bool execute(Registers *regs, Line *line)
     record_bits(mutable_value(regs, REG_XH), result[0].bits);
     record_bits(mutable_value(regs, REG_XL), result[1].bits);
 
-    clear |= result[1].clear & Z;
+    alu.clear |= result[1].clear & Z;
     // INX: X == $FFFF, DEX: X == $0001.
     if (inc ? h->bits.clear : h->bits.set) {
-      clear |= Z;
+      alu.clear |= Z;
     }
     if (!inc && h == l) {
-      clear |= Z;
+      alu.clear |= Z;
     }
     break;
   }
@@ -2638,12 +2615,6 @@ static bool execute(Registers *regs, Line *line)
   case OP_PULB:
     adjust_sp(regs, -1);
     record_sp_step(regs, &before, REG_SH, REG_SL, true);
-    break;
-  case OP_CLRA:
-    record_number(regs, REG_A, 0);
-    break;
-  case OP_CLRB:
-    record_number(regs, REG_B, 0);
     break;
   case OP_LDAA:
     record_byte(regs, REG_A, line);
@@ -2688,15 +2659,10 @@ static bool execute(Registers *regs, Line *line)
   if (writes & B) {
     record_bits(mutable_value(regs, REG_B), alu.bits);
   }
-  int mask = writes & CCR & ~(clear | set);
-  clear |= alu.clear & mask;
-  set |= alu.set & mask;
 
   // Registers matching N/Z.
   int nz = writes;
   switch (line->op) {
-  case OP_TAB:
-  case OP_TBA:
   case OP_TSTA:
   case OP_TSTB:
   case OP_STAA:
@@ -2708,7 +2674,6 @@ static bool execute(Registers *regs, Line *line)
   case OP_CPX:
     if (is_cpx_zero(line)) {
       nz = X;
-      clear |= V;
     }
     break;
   case OP_RTI:
@@ -2745,8 +2710,9 @@ static bool execute(Registers *regs, Line *line)
 
   unify_numbers(regs);
   keep_conditions(&regs->conditions, ~changes);
-  regs->conditions.clear |= clear;
-  regs->conditions.set |= set;
+  int mask = writes & CCR & ~(ins->clear | ins->set);
+  regs->conditions.clear |= ins->clear | (alu.clear & mask);
+  regs->conditions.set |= ins->set | (alu.set & mask);
   record_nz(regs);
 
   // TSTB / TSTB: N and Z still reflect the same B.
