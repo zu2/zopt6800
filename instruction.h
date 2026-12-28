@@ -2,6 +2,7 @@
 #define INSTRUCTION_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 typedef enum {
   INVALID_OPCODE = -1,
@@ -184,6 +185,21 @@ enum {
   ALL = A | B | X | S | CCR
 };
 
+// Bit n: possible CCR value n.
+typedef uint64_t Conditions;
+
+#define CC_H UINT64_C(0xffffffff00000000)
+#define CC_I UINT64_C(0xffff0000ffff0000)
+#define CC_N UINT64_C(0xff00ff00ff00ff00)
+#define CC_Z UINT64_C(0xf0f0f0f0f0f0f0f0)
+#define CC_V UINT64_C(0xcccccccccccccccc)
+#define CC_C UINT64_C(0xaaaaaaaaaaaaaaaa)
+
+typedef struct {
+  uint8_t clear;
+  uint8_t set;
+} Bits;
+
 typedef struct {
   const char *name;
   int size[MODE_COUNT];
@@ -193,23 +209,17 @@ typedef struct {
   Flow flow;
   int clear;  // CCR bits always cleared
   int set;    // CCR bits always set
+  Opcode inverse;
+  Opcode long_op;
+  Conditions condition;
 } Instruction;
 
-typedef struct {
-  int clear, set;
-  unsigned branches;  // BHI/BLS, BGE/BLT, BGT/BLE
-} Conditions;
-
 extern const Instruction instructions[OP_COUNT];
-Opcode invert_branch(Opcode op);
-Opcode to_short_branch(Opcode op);
-Opcode to_long_branch(Opcode op);
-Opcode or_branch_conditions(Opcode lhs, Opcode rhs);
-unsigned branch_bit(Opcode op);
-unsigned known_conditions(const Conditions *c);
-unsigned keep_branches(unsigned known, int keeps);
-bool record_conditions(Conditions *c, unsigned known);
-Opcode simplify_branch(Opcode op, unsigned known);
+Conditions ccr_values(int clear, int set);
+Bits ccr_bits(Conditions values);
+Conditions keep_conditions(Conditions values, int keeps);
+Opcode branch_opcode(Conditions condition);
+Opcode simplify_branch(Opcode op, Conditions values);
 Opcode lookup_opcode(const char *name);
 AddrMode address_mode(Opcode op, const char *operand);
 
