@@ -27,7 +27,6 @@
 
 	clra
 	tap
-	staa	buf
 	stab	buf
 	rts
 

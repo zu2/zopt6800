@@ -2,14 +2,9 @@
 	staa	buf
 	lsrb
 	pshb
-	clrb
-	stab	buf
 	clr	tmp
 	clra
 	staa	buf
-	comb
-	incb
-	stab	buf
 	ldaa	val
 	bne	L4
 	clr	tmp

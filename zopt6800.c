@@ -1688,35 +1688,39 @@ static bool is_cpx_zero(const Line *line)
   return parse_imm16(line, &imm) && imm.base == BASE_NONE && imm.value == 0;
 }
 
-// Register value only, not CCR.
-static bool same_register_value(const Registers *regs, const Line *line)
+// Data writes that leave their destination unchanged.
+static int unchanged_values(const Registers *regs, const Line *line)
 {
+  int data_mask = instructions[line->op].write_mask & (A | B | X | S | MEM);
   switch (line->op) {
   case OP_CLRA:
-    return number_of(value_of(regs, A)->bits) == 0;
   case OP_CLRB:
-    return number_of(value_of(regs, B)->bits) == 0;
+    return number_of(value_of(regs, data_mask)->bits) == 0 ? data_mask : 0;
   case OP_LDAA:
-    return byte_value(regs, line).regs & A;
+  case OP_STAA:
+    return (byte_value(regs, line).regs & A) ? data_mask : 0;
   case OP_LDAB:
-    return byte_value(regs, line).regs & B;
+  case OP_STAB:
+    return (byte_value(regs, line).regs & B) ? data_mask : 0;
   case OP_LDX:
-  case OP_LDS: {
+  case OP_STX:
+  case OP_LDS:
+  case OP_STS: {
     Value word[2];
     word_value(regs, line, word);
-    if (line->op == OP_LDX) {
-      return word_in_registers(word, XH, XL);
+    if (line->op == OP_LDX || line->op == OP_STX) {
+      return word_in_registers(word, XH, XL) ? data_mask : 0;
     }
-    return word_in_registers(word, SH, SL);
+    return word_in_registers(word, SH, SL) ? data_mask : 0;
   }
   case OP_TAB:
   case OP_TBA:
-    return value_of(regs, A) == value_of(regs, B);
+    return value_of(regs, A) == value_of(regs, B) ? data_mask : 0;
   case OP_TSX:
   case OP_TXS:
-    return x_is_sp_plus_1(regs);
+    return x_is_sp_plus_1(regs) ? data_mask : 0;
   default:
-    return false;
+    return 0;
   }
 }
 
@@ -2533,13 +2537,10 @@ static bool execute(Registers *regs, Line *line)
   const Registers before = *regs;
   const Instruction *ins = &instructions[line->op];
   int write_mask = ins->write_mask;
-  int changes = write_mask;
-  if (same_register_value(&before, line)) {
-    changes &= ~(A | B | X | S);
-    if (!changes) {
-      line->changes = 0;
-      return record_conditions(&regs->conditions, 0);
-    }
+  int changes = write_mask & ~unchanged_values(&before, line);
+  if (write_mask && !changes) {
+    line->changes = 0;
+    return record_conditions(&regs->conditions, 0);
   }
   if (same_compare(&before, line)) {
     changes &= ~before.cmp_flags;
@@ -2569,7 +2570,7 @@ static bool execute(Registers *regs, Line *line)
       : byte_alu(&before, line);
 
   // PSHA and PSHB write below the live stack.
-  if ((write_mask & MEM) && !(write_mask & S)) {
+  if ((changes & MEM) && !(write_mask & S)) {
     store_memory(regs, line, alu.bits);
   }
 
@@ -3787,6 +3788,41 @@ static void shorten_jumps(Program *prog)
 // Redundant instructions
 // LDAB foo / LDAB foo -> LDAB foo
 
+// A store is dead if every byte is overwritten before it can be read.
+static bool overwritten_store(const Line *line)
+{
+  MemoryRange store;
+  if (!parse_memory_range(line, &store)) return false;
+
+  const Registers *regs = &line->before;
+  int remaining = (1 << store.size) - 1;
+  for (const Line *p = line->next; p; p = p->next) {
+    const Instruction *ins = &instructions[p->op];
+    if (p->entry || p->op == OP_LABEL || is_register_barrier(p)
+        || ins->flow != NORMAL || (ins->write_mask & (X | S))) return false;
+    if (p->mode == INHERENT || p->mode == IMMEDIATE) continue;
+    MemoryRange range;
+    if (strpbrk(p->operand, ".*") || !parse_memory_range(p, &range)) return false;
+
+    bool store_only = p->op == OP_STAA || p->op == OP_STAB
+        || p->op == OP_STX || p->op == OP_STS || p->op == OP_CLR;
+    for (int i = 0; i < store.size; i++) {
+      if (!(remaining & (1 << i))) continue;
+      Address addr = store.addr;
+      addr.expr.value += i;
+      if (!may_overlap((MemoryRange){addr, 1}, range, regs)) continue;
+      if (!store_only) return false;
+      Address a = resolve_address(addr, regs);
+      Address b = resolve_address(range.addr, regs);
+      if (same_base(a, b) && (uint16_t)(a.expr.value - b.expr.value) < range.size) {
+        remaining &= ~(1 << i);
+      }
+    }
+    if (!remaining) return true;
+  }
+  return false;
+}
+
 static bool is_redundant_instruction(const Line *line)
 {
   const Instruction *ins = &instructions[line->op];
@@ -3794,7 +3830,7 @@ static bool is_redundant_instruction(const Line *line)
   if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
     return false;
   }
-  if (ins->flow != NORMAL || !ins->write_mask || (ins->write_mask & (MEM | I))) {
+  if (ins->flow != NORMAL || !ins->write_mask || (ins->write_mask & I)) {
     return false;
   }
   if (line->changes & (S | line->live)) {
@@ -3837,12 +3873,12 @@ static void mark_dirty(Line *line, int dirty)
       if (line->replacement != INVALID_OPCODE) {
         overwrite_mask &= instructions[line->replacement].write_mask;
       }
-      dirty &= ~overwrite_mask;
+      dirty &= ~(overwrite_mask & ~MEM);
       break;
     }
     case CALL: {
       const Call *call = call_for_line(line);
-      dirty &= call ? call->keeps : 0;
+      dirty &= (call ? call->keeps : 0) | MEM;
       break;
     }
     case JUMP:
@@ -3922,6 +3958,11 @@ static bool remove_redundant_instructions(Program *prog)
   // Prefer instructions that leave registers unchanged.
   bool prefer_unchanged = false;
   for (Line *line = prog->head; line; line = line->next) {
+    if (instructions[line->op].write_mask & MEM) {
+      if (!overwritten_store(line)) {
+        line->live |= MEM;
+      }
+    }
     line->replacement = is_redundant_instruction(line) ? OP_NONE : INVALID_OPCODE;
     if (line->replacement == OP_NONE && !(line->changes & ~CCR)) {
       prefer_unchanged = true;

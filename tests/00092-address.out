@@ -1,4 +1,3 @@
-	stab	_a
 	stx	_a-1
 	ldab	_a
 	clra
@@ -10,7 +9,6 @@
 
 	.code
 	ldx	#_a-1
-	stab	_a
 	staa	1,x
 	ldab	_a
 	clra

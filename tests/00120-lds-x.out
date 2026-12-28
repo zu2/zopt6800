@@ -1,5 +1,4 @@
 	ldx	@bp
-	stx	@bp
 	lds	@bp
 	ins
 	ldx	2,x

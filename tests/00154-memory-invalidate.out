@@ -36,7 +36,6 @@
 
 	; TST must not reuse an alias invalidated by a 2-byte store.
 	clra
-	staa	value
 	stx	value-1
 	tst	value
 	jne	unknown

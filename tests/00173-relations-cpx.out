@@ -60,7 +60,6 @@ L6:
 	bgt	L7
 	rts
 L7:
-	stx	ptr
 	ldaa	ptr
 	rts
 
@@ -72,7 +71,6 @@ L7:
 	bge	L8
 	rts
 L8:
-	stx	ptr
 	ldaa	ptr
 	bita	#64
 	jeq	unknown
@@ -86,7 +84,6 @@ L8:
 	blt	L9
 	rts
 L9:
-	stx	ptr
 	ldaa	ptr
 	bita	#64
 	rts

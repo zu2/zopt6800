@@ -23,7 +23,6 @@ L2:
 	ldx	ptr
 	cpx	#16144
 	ble	L3
-	stx	ptr
 	ldaa	ptr
 	rts
 L3:
@@ -35,7 +34,6 @@ L3:
 	ldx	ptr
 	cpx	#16
 	bmi	L4
-	stx	ptr
 	ldaa	ptr
 	tsta
 	jeq	unknown
@@ -51,7 +49,6 @@ L4:
 	ldx	ptr
 	cpx	#16400
 	bpl	L5
-	stx	ptr
 	bita	#64
 	rts
 L5:
@@ -63,7 +60,6 @@ L5:
 	ldx	ptr
 	cpx	#16400
 	bgt	L6
-	stx	ptr
 	bita	#64
 	jne	unknown
 	rts

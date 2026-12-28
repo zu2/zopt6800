@@ -1,4 +1,3 @@
-	staa	value
 	stab	value
 	; saved
 	stx	ptr

@@ -10,7 +10,6 @@
 	clra
 
 	.code
-	stab	_a+1
 	stx	_a
 	ldab	_a+1
 	clra
@@ -26,7 +25,6 @@
 	clra
 
 	.code
-	stab	_a
 	staa	@_a
 	tab
 	clra
@@ -54,7 +52,6 @@ L1:
 
 	.code
 	ldx	#_a+1
-	stab	_a+3
 	staa	2,x
 	ldab	_a+3
 	clra

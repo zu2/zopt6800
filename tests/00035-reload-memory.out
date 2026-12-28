@@ -1,4 +1,3 @@
-	stab	buf+1
 	stx	buf
 	ldab	buf+1
 	clra
@@ -15,7 +14,6 @@
 	clra
 
 	.code
-	stab	1,x
 	sts	0,x
 	ldab	1,x
 	clra

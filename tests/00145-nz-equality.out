@@ -45,7 +45,4 @@ L4:
 	tba
 	staa	result
 	pula
-	bne	L5
-	stab	result
-L5:
 	rts

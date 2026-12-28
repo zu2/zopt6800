@@ -1,9 +1,4 @@
 	ldab	buf
-	cmpb	#3
-	bcs	L1
-	stab	buf
-L1:
-	tstb
 	jpl	L2
 	clrb
 L2:
