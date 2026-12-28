@@ -51,7 +51,8 @@
 	ldaa	0,x
 	jpl	unknown
 	ldx	0,x
-	bra	unknown
+	jne	unknown
+	rts
 
 	; Indexed zero loads.
 	clra

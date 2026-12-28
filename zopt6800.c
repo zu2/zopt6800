@@ -1317,12 +1317,6 @@ static bool parse_address(const Line *line, Address *addr)
   return !*end;
 }
 
-static bool parse_location(const Line *line, Address *addr)
-{
-  // Leave numeric absolute addresses alone.
-  return parse_address(line, addr) && (addr->indexed || addr->expr.base == BASE_SYMBOL);
-}
-
 static Address next_byte(Address addr)
 {
   addr.expr.value++;
@@ -1337,27 +1331,6 @@ static bool same_base(Address a, Address b)
 static bool same_address(Address a, Address b)
 {
   return a.indexed == b.indexed && same_word_expr(a.expr, b.expr);
-}
-
-static bool parse_memory_range(const Line *line, MemoryRange *range)
-{
-  if (!parse_location(line, &range->addr)) {
-    return false;
-  }
-
-  switch (line->op) {
-  case OP_LDX:
-  case OP_STX:
-  case OP_LDS:
-  case OP_STS:
-  case OP_CPX:
-    range->size = 2;
-    break;
-  default:
-    range->size = 1;
-    break;
-  }
-  return true;
 }
 
 // Register values
@@ -1509,6 +1482,37 @@ static Address resolve_address(Address addr, const Registers *regs)
     addr.indexed = false;
   }
   return addr;
+}
+
+static bool parse_location(const Line *line, Address *addr)
+{
+  if (!parse_address(line, addr)) {
+    return false;
+  }
+  Address resolved = resolve_address(*addr, &line->before);
+  // Leave numeric absolute addresses alone.
+  return resolved.indexed || resolved.expr.base == BASE_SYMBOL;
+}
+
+static bool parse_memory_range(const Line *line, MemoryRange *range)
+{
+  if (!parse_location(line, &range->addr)) {
+    return false;
+  }
+
+  switch (line->op) {
+  case OP_LDX:
+  case OP_STX:
+  case OP_LDS:
+  case OP_STS:
+  case OP_CPX:
+    range->size = 2;
+    break;
+  default:
+    range->size = 1;
+    break;
+  }
+  return true;
 }
 
 static bool is_stack_address(Address addr, const Registers *regs)
