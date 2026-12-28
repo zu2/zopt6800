@@ -2456,7 +2456,7 @@ static bool same_compare(const Registers *regs, const Line *line)
       && same_operand(regs->cmp, line);
 }
 
-static void update_compare(Registers *regs, const Line *line, int changes)
+static void update_compare(Registers *regs, const Line *line)
 {
   switch (line->op) {
   case OP_CMPA:
@@ -2478,25 +2478,26 @@ static void update_compare(Registers *regs, const Line *line, int changes)
     return;
   }
 
-  int read = instructions[cmp->op].read;
+  int read = registers_read(cmp);
   if (cmp->mode != IMMEDIATE && cmp->mode != INHERENT) {
     read |= MEM;
   }
   if (cmp->mode == INDEXED) {
-    read |= X | S;
+    read |= S;
   }
 
-  if (changes & read) {
+  if (line->changes & read) {
     regs->cmp_flags = 0;
   } else {
-    regs->cmp_flags &= ~instructions[line->op].write;
+    regs->cmp_flags &= ~line->changes;
   }
   if (!regs->cmp_flags) {
     regs->cmp = NULL;
   }
 }
 
-static int execute(Registers *regs, const Line *line)
+// Return false on inconsistent CCR.
+static bool execute(Registers *regs, Line *line)
 {
   const Registers before = *regs;
   const Instruction *ins = &instructions[line->op];
@@ -2505,7 +2506,8 @@ static int execute(Registers *regs, const Line *line)
   if (same_register_value(&before, line)) {
     changes &= ~(A | B | X | S);
     if (!changes) {
-      return 0;
+      line->changes = 0;
+      return record_conditions(&regs->conditions, 0);
     }
   }
   if (same_compare(&before, line)) {
@@ -2751,8 +2753,16 @@ static int execute(Registers *regs, const Line *line)
   if (changes & (N | Z)) {
     changes &= ~unchanged_nz(&before, regs, changes);
   }
-  update_compare(regs, line, changes);
-  return changes;
+  line->changes = changes;
+  if (!record_conditions(&regs->conditions, 0)) {
+    return false;
+  }
+  // Exclude flags known to be unchanged.
+  line->changes &= ~(before.conditions.clear & regs->conditions.clear);
+  line->changes &= ~(before.conditions.set & regs->conditions.set);
+
+  update_compare(regs, line);
+  return true;
 }
 
 // Merge register values at labels
@@ -3205,14 +3215,10 @@ static bool analyze_lines(Line *head)
       regs = initial_registers;
       continue;
     }
-    line->changes = execute(&regs, line);
-    if (!record_conditions(&regs.conditions, 0)) {
+    if (!execute(&regs, line)) {
       reached = false;
       continue;
     }
-    // Exclude flags known to be unchanged.
-    line->changes &= ~(line->before.conditions.clear & regs.conditions.clear);
-    line->changes &= ~(line->before.conditions.set & regs.conditions.set);
 
     bool conditional = flow == BXX || flow == JXX;
     if (line->target) {
