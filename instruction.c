@@ -306,13 +306,6 @@ unsigned keep_branches(unsigned known, int keeps)
   return known;
 }
 
-void keep_conditions(Conditions *c, int keeps)
-{
-  c->clear &= keeps;
-  c->set &= keeps;
-  c->branches = keep_branches(c->branches, keeps);
-}
-
 // Simplify the odd-numbered branch condition first.
 static Opcode simplify_condition(Opcode op, unsigned known)
 {

@@ -1,0 +1,4 @@
+;@call keep_xz in X,Z out none keeps X,Z
+;@call keep_x in X,Z out none keeps X
+;@call keep_z in X,Z out none keeps Z
+;@call keep_b in X,Z out none keeps B

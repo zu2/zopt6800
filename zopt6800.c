@@ -2328,9 +2328,22 @@ static AluResult cpx_alu(const Registers *regs, const Line *line)
   return word_flags(h, l);
 }
 
-// Z tests both bytes, or one byte if the other is zero.
-static bool record_word_nz(Registers *regs, int reg, int high, int low)
+static void keep_ccr(Registers *regs, int keeps)
 {
+  regs->conditions.clear &= keeps;
+  regs->conditions.set &= keeps;
+  regs->conditions.branches = keep_branches(regs->conditions.branches, keeps);
+
+  for (int i = 0; i < MAX_VALUES; i++) {
+    regs->values[i].nz &= keeps;
+  }
+  regs->z_words &= (keeps & Z) ? keeps : 0;
+}
+
+// Z tests both bytes, or one byte if the other is zero.
+static bool record_word_nz(Registers *regs, int high, int low)
+{
+  int reg = high | low;
   Value *h = mutable_value(regs, high);
   Value *l = mutable_value(regs, low);
   bool high_zero = number_of(h->bits) == 0;
@@ -2363,8 +2376,8 @@ static void record_nz(Registers *regs)
       && value_of(regs, XL) == value_of(regs, SL)) {
     regs->z_words |= X | S;
   }
-  bool same_nz = record_word_nz(regs, X, XH, XL);
-  same_nz |= record_word_nz(regs, S, SH, SL);
+  bool same_nz = record_word_nz(regs, XH, XL);
+  same_nz |= record_word_nz(regs, SH, SL);
   for (int i = 0; i < MAX_VALUES; i++) {
     const Value *v = &regs->values[i];
     if (value_used(v) && v->nz) {
@@ -2527,10 +2540,7 @@ static bool execute(Registers *regs, Line *line)
     changes &= ~before.cmp_flags;
   }
 
-  for (int i = 0; i < MAX_VALUES; i++) {
-    regs->values[i].nz &= ~changes;
-  }
-  regs->z_words &= (changes & Z) ? 0 : ~changes;
+  keep_ccr(regs, ~changes);
 
   // Separate changed registers from shared values.
   new_values(regs, changes);
@@ -2715,7 +2725,6 @@ static bool execute(Registers *regs, Line *line)
   }
 
   unify_numbers(regs);
-  keep_conditions(&regs->conditions, ~changes);
   int mask = writes & CCR & ~(ins->clear | ins->set);
   regs->conditions.clear |= ins->clear | (alu.clear & mask);
   regs->conditions.set |= ins->set | (alu.set & mask);
@@ -3118,14 +3127,12 @@ static void execute_call(Registers *regs, const Call *call)
     return;
   }
 
+  keep_ccr(regs, keeps);
   new_values(regs, ~keeps);
   for (int i = 0; i < MAX_VALUES; i++) {
     regs->values[i].nlocations = 0;
-    regs->values[i].nz &= keeps;
   }
   invalidate_sp(regs);
-  regs->z_words &= (keeps & Z) ? keeps : 0;
-  keep_conditions(&regs->conditions, keeps);
   regs->cmp = NULL;
   regs->cmp_flags = 0;
 }

@@ -208,7 +208,6 @@ Opcode or_branch_conditions(Opcode lhs, Opcode rhs);
 unsigned branch_bit(Opcode op);
 unsigned known_conditions(const Conditions *c);
 unsigned keep_branches(unsigned known, int keeps);
-void keep_conditions(Conditions *c, int keeps);
 bool record_conditions(Conditions *c, unsigned known);
 Opcode simplify_branch(Opcode op, unsigned known);
 Opcode lookup_opcode(const char *name);
