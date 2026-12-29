@@ -84,6 +84,8 @@ typedef struct {
 enum { RA, RB, RXH, RXL, RSH, RSL, N_VALUE, Z_HIGH, Z_LOW,
        CMP_LH, CMP_LL, CMP_RH, CMP_RL, REF_COUNT };
 
+typedef enum { CMP_NONE, CMP_BYTE, CMP_WORD, CMP_BIT } Compare;
+
 typedef struct {
   ValueId refs[REF_COUNT];
   Value values[MAX_VALUES];
@@ -91,7 +93,7 @@ typedef struct {
   Memory memory[MAX_MEMORY];
   unsigned nmemory;
   Conditions conditions;
-  Opcode cmp;
+  Compare cmp;
   int cmp_flags;
 } Registers;
 
@@ -1962,23 +1964,15 @@ static AluResult shift_right8(Bits a, int high)
   return shift_result(bits, bit_value(a, 1));
 }
 
-static void step_word(Bits word[2], Bits high, Bits low, bool inc)
-{
-  AluResult l = inc ? add8(low, bits_of(1), 0) : sub8(low, bits_of(1), 0);
-  int carry = !(l.conditions & ~CC_C) ? 1
-      : !(l.conditions & CC_C) ? 0 : -1;
-  word[1] = l.bits;
-  word[0] = (inc ? add8(high, bits_of(0), carry)
-                 : sub8(high, bits_of(0), carry)).bits;
-}
-
 static Operand word_step(Registers *regs, Operand word, bool inc)
 {
   const Value *h = &regs->values[word.high];
   const Value *l = &regs->values[word.low];
-  Bits result[2];
-  step_word(result, h->bits, l->bits, inc);
-  Value high = {.bits = result[0]}, low = {.bits = result[1]};
+  AluResult low_result = inc ? add8(l->bits, bits_of(1), 0) : sub8(l->bits, bits_of(1), 0);
+  int carry = !(low_result.conditions & ~CC_C) ? 1
+      : !(low_result.conditions & CC_C) ? 0 : -1;
+  AluResult high_result = inc ? add8(h->bits, bits_of(0), carry) : sub8(h->bits, bits_of(0), carry);
+  Value high = {.bits = high_result.bits}, low = {.bits = low_result.bits};
   WordExpr expr;
   if (get_word_expr(h, l, &expr)) {
     expr.value += inc ? 1 : -1;
@@ -2048,12 +2042,6 @@ static AluResult byte_alu(const Registers *regs, Opcode op, ValueId lhs, ValueId
   case OP_RORB:
   case OP_ROR:
     return shift_right8(a, carry);
-  case OP_LDAA:
-  case OP_LDAB:
-  case OP_TSTA:
-  case OP_TSTB:
-  case OP_TST:
-    return alu_bits(a);
   case OP_CLRA:
   case OP_CLRB:
   case OP_CLR:
@@ -2128,7 +2116,7 @@ static void keep_compare(Registers *regs, int keeps)
 {
   regs->cmp_flags &= keeps;
   if (!regs->cmp_flags) {
-    regs->cmp = OP_NONE;
+    regs->cmp = CMP_NONE;
     set_operand(regs, CMP_LH, (Operand){0});
     set_operand(regs, CMP_RH, (Operand){0});
   }
@@ -2173,23 +2161,6 @@ static void restrict_nz(Registers *regs)
   }
 }
 
-static bool same_operand(const Line *a, const Line *b)
-{
-  if (a->mode == INHERENT) {
-    return b->mode == INHERENT;
-  }
-  if (a->mode == IMMEDIATE) {
-    if (a->op == OP_CPX) {
-      WordExpr x, y;
-      return parse_imm16(a, &x) && parse_imm16(b, &y) && same_word_expr(x, y);
-    }
-    ByteExpr x, y;
-    return parse_imm8(a, &x) && parse_imm8(b, &y) && same_byte_expr(x, y);
-  }
-  WordExpr x, y;
-  return parse_location(a, &x) && parse_location(b, &y) && same_word_expr(x, y);
-}
-
 static void compact_values(Registers *regs);
 
 static bool execute(Registers *regs, Line *line)
@@ -2204,7 +2175,7 @@ static bool execute(Registers *regs, Line *line)
   }
 
   Operand n_z = {0}, lhs = {0}, rhs = {0};
-  Opcode cmp = OP_NONE;
+  Compare cmp = CMP_NONE;
   AluResult alu = {.conditions = UINT64_MAX};
   switch (line->op) {
   case OP_LDX:
@@ -2242,6 +2213,15 @@ static bool execute(Registers *regs, Line *line)
     break;
   case OP_TBA:
     n_z.low = regs->refs[RA] = regs->refs[RB];
+    break;
+  case OP_TSTA:
+    n_z.low = regs->refs[RA];
+    break;
+  case OP_TSTB:
+    n_z.low = regs->refs[RB];
+    break;
+  case OP_TST:
+    n_z.low = byte_value(regs, line);
     break;
   case OP_TSX:
     set_operand(regs, RXH, word_step(regs, operand_at(regs, RSH), true));
@@ -2296,7 +2276,7 @@ static bool execute(Registers *regs, Line *line)
     lhs = operand_at(regs, RXH);
     rhs = word_value(regs, line);
     alu = cpx_alu(regs, lhs, rhs);
-    cmp = OP_CPX;
+    cmp = CMP_WORD;
     if (number_of(regs->values[rhs.high].bits) == 0
         && number_of(regs->values[rhs.low].bits) == 0) {
       n_z = lhs;
@@ -2316,16 +2296,11 @@ static bool execute(Registers *regs, Line *line)
     case OP_CMPA:
     case OP_CMPB:
     case OP_CBA:
-      cmp = line->op;
+      cmp = CMP_BYTE;
       break;
     case OP_BITA:
     case OP_BITB:
-      cmp = line->op;
-      break;
-    case OP_TSTA:
-    case OP_TSTB:
-    case OP_TST:
-      n_z = lhs;
+      cmp = CMP_BIT;
       break;
     default:
       if (ins->write_mask & (A | B | MEM)) {
@@ -2570,8 +2545,8 @@ static void record_bit_test(Registers *regs)
     record_bits(&b, sign);
   }
   record_bits(bp, b.bits);
-  AluResult r = byte_alu(regs, regs->cmp, regs->refs[CMP_LL], regs->refs[CMP_RL]);
-  regs->conditions &= keep_conditions(r.conditions, regs->cmp_flags);
+  Bits bits = {a->bits.clear | bp->bits.clear, a->bits.set & bp->bits.set};
+  regs->conditions &= keep_conditions(nz_conditions(bits), regs->cmp_flags);
 }
 
 // Restrict a <= b (strict: a < b).
@@ -2632,7 +2607,7 @@ static bool record_compare(Registers *regs)
   if (!regs->cmp_flags) {
     return true;
   }
-  if (regs->cmp == OP_BITA || regs->cmp == OP_BITB) {
+  if (regs->cmp == CMP_BIT) {
     record_bit_test(regs);
     return true;
   }
@@ -2666,7 +2641,7 @@ static bool record_compare(Registers *regs)
   }
   record_bits(b, copy.bits);
   AluResult r = lhs.high ? cpx_alu(regs, lhs, rhs)
-      : byte_alu(regs, regs->cmp, lhs.low, rhs.low);
+      : sub8_value(&regs->values[lhs.low], &regs->values[rhs.low], 0);
   regs->conditions &= keep_conditions(r.conditions, regs->cmp_flags);
   return true;
 }
@@ -3217,9 +3192,6 @@ static bool merge_compares(Program *prog)
         || is_register_barrier(op)) {
       continue;
     }
-    if (cmp->mode != IMMEDIATE || op->mode != IMMEDIATE) {
-      continue;
-    }
     if (!((cmp->op == OP_CMPA && op->op == OP_SUBA)
           || (cmp->op == OP_CMPB && op->op == OP_SUBB)
           || (cmp->op == OP_BITA && op->op == OP_ANDA)
@@ -3227,7 +3199,8 @@ static bool merge_compares(Program *prog)
       continue;
     }
 
-    if (!same_operand(cmp, op)) {
+    ByteExpr a, b;
+    if (!parse_imm8(cmp, &a) || !parse_imm8(op, &b) || !same_byte_expr(a, b)) {
       continue;
     }
 
