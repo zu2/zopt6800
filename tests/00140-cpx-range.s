@@ -1,3 +1,7 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
 ; XH=0..127, XH-128 overflows, C preserved.
 	anda #127
 	staa ptr
@@ -11,6 +15,7 @@
 	rts
 
 ; XH=16..31, XH-32 is negative without overflow.
+Test2:
 	anda #15
 	adda #16
 	staa ptr
@@ -24,6 +29,7 @@
 	rts
 
 ; Low byte known nonzero from ADD, high byte unknown.
+Test3:
 	andb #15
 	addb #16
 	stab ptr+1
@@ -34,6 +40,7 @@
 	rts
 
 ; Equal high byte, low byte may equal operand.
+Test4:
 	clra
 	staa ptr
 	andb #15
@@ -47,6 +54,7 @@
 	rts
 
 ; Memory operand: high bytes partially known.
+Test5:
 	anda #15
 	staa ptr
 	orab #240

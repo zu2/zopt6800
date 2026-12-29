@@ -1,3 +1,8 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
 ; XH=1, unknown XL: INX gives XH=1 or 2.
 	ldaa #1
 	staa ptr
@@ -11,6 +16,7 @@
 	rts
 
 ; XH=2, unknown XL: DEX gives XH=1 or 2.
+Test2:
 	ldaa #2
 	staa ptr
 	ldx ptr
@@ -23,6 +29,7 @@
 	rts
 
 ; Even XL + 1 is odd; no carry.
+Test3:
 	andb #254
 	stab ptr+1
 	ldx ptr
@@ -35,6 +42,7 @@
 	rts
 
 ; Odd XL - 1 is even; no borrow.
+Test4:
 	orab #1
 	stab ptr+1
 	ldx ptr
@@ -47,6 +55,7 @@
 	rts
 
 ; Carry: even XH + 1 is odd.
+Test5:
 	anda #254
 	staa ptr
 	ldab #255
@@ -60,6 +69,7 @@
 	rts
 
 ; Borrow: odd XH - 1 is even.
+Test6:
 	oraa #1
 	staa ptr
 	clrb

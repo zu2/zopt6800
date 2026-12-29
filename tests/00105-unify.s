@@ -1,3 +1,6 @@
+	.export Test2
+	.export Test3
+	.export Test4
 	ldx	#$ff00
 	clra
 	deca
@@ -8,6 +11,7 @@
 	clrb
 	stx	word
 	rts
+Test2:
 	ldx	word
 	ldab	word
 	ldaa	word+1
@@ -18,6 +22,7 @@
 	nop
 L1:
 	rts
+Test3:
 	ldaa	#3
 	staa	word
 	ldab	#4
@@ -27,6 +32,7 @@ L1:
 	rts
 L2:
 	rts
+Test4:
 	clrb
 	tsta
 	beq	L3

@@ -128,7 +128,6 @@ struct Line {
 
   // Forward register analysis
   bool entry;    // Control can enter with unknown register values
-  bool reached;  // Label reached by register analysis
   Registers before;
   int changes;   // Registers, flags and memory that may change
 
@@ -138,14 +137,6 @@ struct Line {
   // Instruction replacement
   int dirty;  // Registers and flags that may differ on entry
   Opcode replacement;
-
-  // Consecutive labels
-  Line *representative;  // L1: L2: -> L2
-
-  // JMP chains: L1: JMP L2 / L2: JMP L3
-  bool visited;
-  Line *jump_target;   // L1 -> L2
-  Line *final_target;  // L1 -> L3
 
   // Calling convention checks
   const Call *call;  // Convention of an exported label
@@ -257,17 +248,28 @@ static Line *new_line(int lineno)
   return line;
 }
 
-static Line *parse_line(char *text, int lineno)
+static void append_line(Program *prog, Line *line)
 {
-  Line *first = new_line(lineno);
-  Line *line = first;
+  line->prev = prog->tail;
+  line->next = NULL;
+  if (prog->tail) {
+    prog->tail->next = line;
+  } else {
+    prog->head = line;
+  }
+  prog->tail = line;
+}
+
+static void parse_line(Program *prog, char *text, int lineno)
+{
+  Line *line = new_line(lineno);
+  append_line(prog, line);
   char *p = skip_space(text);
 
   while (*p && *p != ';') {
     if (line->op == OP_LABEL) {
-      line->next = new_line(lineno);
-      line->next->prev = line;
-      line = line->next;
+      line = new_line(lineno);
+      append_line(prog, line);
     }
 
     char *start = p;
@@ -306,7 +308,7 @@ static Line *parse_line(char *text, int lineno)
     line->op = op;
     parse_operand(line, p);
     if (line->unsupported || instructions[op].flow == DIRECTIVE) {
-      return first;
+      return;
     }
 
     line->mode = address_mode(op, line->operand);
@@ -315,23 +317,10 @@ static Line *parse_line(char *text, int lineno)
               lineno, instructions[op].name, line->operand);
       exit(1);
     }
-    return first;
+    return;
   }
 
   line->comment = p;
-  return first;
-}
-
-static void append_line(Program *prog, Line *line)
-{
-  line->prev = prog->tail;
-  line->next = NULL;
-  if (prog->tail) {
-    prog->tail->next = line;
-  } else {
-    prog->head = line;
-  }
-  prog->tail = line;
 }
 
 static char *next_line(char **input)
@@ -355,12 +344,7 @@ static Program read_lines(char *p)
 
   while (*p) {
     char *text = next_line(&p);
-    Line *line = parse_line(text, lineno++);
-    while (line) {
-      Line *next = line->next;
-      append_line(&prog, line);
-      line = next;
-    }
+    parse_line(&prog, text, lineno++);
   }
   return prog;
 }
@@ -1596,10 +1580,7 @@ static void add_location(Registers *regs, WordExpr addr, ValueId value)
       && (int16_t)(offset + addr.value) < 1) {
     return;
   }
-  int i = find_location(regs, addr);
-  if (i >= 0) {
-    regs->memory[i].value = value;
-  } else if (regs->nmemory < MAX_MEMORY) {
+  if (regs->nmemory < MAX_MEMORY) {
     regs->memory[regs->nmemory++] = (Memory){addr, value};
   }
 }
@@ -2165,7 +2146,7 @@ static void compact_values(Registers *regs);
 
 static bool execute(Registers *regs, Line *line)
 {
-  const Registers before = *regs;
+  const Registers *before = &line->before;
   const Instruction *ins = &instructions[line->op];
   int changes = ins->write_mask;
   if (!changes || ((line->op == OP_TSX || line->op == OP_TXS)
@@ -2183,7 +2164,7 @@ static bool execute(Registers *regs, Line *line)
     rhs = word_value(regs, line);
     set_operand(regs, line->op == OP_LDX ? RXH : RSH, rhs);
     n_z = rhs;
-    if (line->op == OP_LDS && !same_value(regs, rhs, operand_at(&before, RSH))) {
+    if (line->op == OP_LDS && !same_value(regs, rhs, operand_at(before, RSH))) {
       invalidate_sp(regs);
       invalidate_indexed(regs);
       n_z = operand_at(regs, RSH);
@@ -2236,7 +2217,7 @@ static bool execute(Registers *regs, Line *line)
   case OP_INX:
   case OP_DEX: {
     bool inc = line->op == OP_INX;
-    const Value *h = value_of(&before, XH), *l = value_of(&before, XL);
+    const Value *h = value_of(before, XH), *l = value_of(before, XL);
     // INX: X == $FFFF, DEX: X == $0001.
     if (inc ? h->bits.clear || l->bits.clear
             : h->bits.set || (l->bits.set & 0xfe) || (l->bits.clear & 1) || h == l) {
@@ -2266,12 +2247,6 @@ static bool execute(Registers *regs, Line *line)
     }
     break;
   }
-  case OP_RTI:
-    for (unsigned i = RA; i <= RSL; i++) {
-      regs->refs[i] = new_value(regs, (Value){0});
-    }
-    regs->nmemory = 0;
-    break;
   case OP_CPX:
     lhs = operand_at(regs, RXH);
     rhs = word_value(regs, line);
@@ -2283,7 +2258,7 @@ static bool execute(Registers *regs, Line *line)
     }
     break;
   default:
-    if (line->mode != INHERENT && ins->flow == NORMAL) {
+    if (line->mode != INHERENT) {
       rhs.low = byte_value(regs, line);
     }
     if ((ins->read_mask & (A | B)) == (A | B)) {
@@ -2325,7 +2300,7 @@ static bool execute(Registers *regs, Line *line)
   }
 
   for (int reg = A; reg >= SL; reg >>= 1) {
-    if (same_byte(regs, reg_value(regs, reg), reg_value(&before, reg))) {
+    if (same_byte(regs, reg_value(regs, reg), reg_value(before, reg))) {
       changes &= ~reg;
     }
   }
@@ -2334,16 +2309,16 @@ static bool execute(Registers *regs, Line *line)
   }
 
   ValueId n = n_z.high ? n_z.high : n_z.low;
-  if (n && same_byte(regs, n, before.refs[N_VALUE])) {
+  if (n && same_byte(regs, n, before->refs[N_VALUE])) {
     changes &= ~N;
   }
-  if (n_z.low && same_value(regs, n_z, operand_at(&before, Z_HIGH))) {
+  if (n_z.low && same_value(regs, n_z, operand_at(before, Z_HIGH))) {
     changes &= ~Z;
   }
-  if (cmp && cmp == before.cmp
-      && same_value(regs, lhs, operand_at(&before, CMP_LH))
-      && same_value(regs, rhs, operand_at(&before, CMP_RH))) {
-    changes &= ~before.cmp_flags;
+  if (cmp && cmp == before->cmp
+      && same_value(regs, lhs, operand_at(before, CMP_LH))
+      && same_value(regs, rhs, operand_at(before, CMP_RH))) {
+    changes &= ~before->cmp_flags;
   }
 
   keep_ccr(regs, ~changes);
@@ -2362,7 +2337,7 @@ static bool execute(Registers *regs, Line *line)
   regs->conditions &= keep_conditions(alu.conditions, ins->write_mask);
   regs->conditions &= ccr_values(ins->clear, ins->set);
   record_nz(regs);
-  Bits unchanged = ccr_bits(before.conditions | regs->conditions);
+  Bits unchanged = ccr_bits(before->conditions | regs->conditions);
   line->changes = changes & ~(unchanged.clear | unchanged.set);
   if (!cmp) {
     keep_compare(regs, ~line->changes);
@@ -2497,21 +2472,14 @@ static void mark_entries(Line *head)
     if (line->target && is_register_barrier(line)) {
       line->target->entry = true;
     }
-    Flow flow = instructions[line->op].flow;
-    if ((flow == JUMP || flow == RETURN) && line->next && line->next->op != OP_LABEL) {
-      line->next->entry = true;
-    }
   }
 }
 
 static bool merge_registers(Line *label, const Registers *src)
 {
   Registers *regs = &label->before;
-  if (!label->reached) {
-    label->reached = true;
-    if (!is_register_barrier(label)) {
-      *regs = *src;
-    }
+  if (!regs->conditions) {
+    *regs = is_register_barrier(label) ? initial_registers : *src;
     return true;
   }
   return merge_values(regs, src);
@@ -2697,11 +2665,8 @@ static bool analyze_lines(Line *head)
       if (reached) {
         changed |= merge_registers(line, &regs);
       }
-      reached = line->reached;
       regs = line->before;
-      if (reached && !is_register_barrier(line)) {
-        line->changes = 0;
-      }
+      reached = regs.conditions != 0;
       continue;
     }
 
@@ -2709,18 +2674,21 @@ static bool analyze_lines(Line *head)
       reached = true;
       regs = initial_registers;
     }
+    Flow flow = instructions[line->op].flow;
+    if (is_register_barrier(line)) {
+      regs = initial_registers;
+      reached = flow != JUMP && flow != RETURN;
+      continue;
+    }
     if (!reached) {
       continue;
     }
 
-    Flow flow = instructions[line->op].flow;
     reached = flow != JUMP && flow != RETURN;
-    if (is_register_barrier(line)) {
-      regs = initial_registers;
+    line->before = regs;
+    if (flow == RETURN) {
       continue;
     }
-
-    line->before = regs;
     if (flow == CALL) {
       execute_call(&regs, call_for_line(line));
       reached = regs.conditions != 0;
@@ -2730,7 +2698,7 @@ static bool analyze_lines(Line *head)
       regs = initial_registers;
       continue;
     }
-    if (!execute(&regs, line)) {
+    if (flow == NORMAL && !execute(&regs, line)) {
       reached = false;
       continue;
     }
@@ -2755,7 +2723,9 @@ static void analyze_registers(Line *head)
   for (Line *line = head; line; line = line->next) {
     line->before = initial_registers;
     line->changes = ALL | MEM;
-    line->reached = line->entry;
+    if (!line->entry) {
+      line->before.conditions = 0;
+    }
   }
 
   while (analyze_lines(head)) {
@@ -3016,84 +2986,52 @@ static bool is_branch_in_range(const Line *line)
 static bool remove_branches_to_next(Program *prog)
 {
   bool changed = false;
-  Line *last = NULL;
-
-  for (Line *line = prog->head; line; line = line->next) {
-    line->representative = NULL;
-  }
-
   Line *prev;
   for (Line *line = prog->tail; line; line = prev) {
     prev = line->prev;
-    if (line->locked || line->unsupported) {
-      last = NULL;
+    if (!line->target || line->locked || line->unsupported
+        || !strncmp(line->comment, ";@", 2)) {
       continue;
     }
-    if (line->op == OP_NONE) {
-      continue;
-    }
-    if (line->op == OP_LABEL) {
-      if (!last) {
-        last = line;
+    for (Line *p = line->next; p && !p->locked && !p->unsupported
+         && (p->op == OP_NONE || p->op == OP_LABEL); p = p->next) {
+      if (p == line->target) {
+        remove_instruction(prog, line);
+        changed = true;
+        break;
       }
-      line->representative = last;
-      continue;
     }
-
-    // Do not turn a trailing ;@ comment into a directive.
-    if (last && line->target && line->target->representative == last
-        && strncmp(line->comment, ";@", 2)) {
-      remove_instruction(prog, line);
-      changed = true;
-      continue;
-    }
-    last = NULL;
   }
   return changed;
+}
+
+static Line *jump_target(Line *label)
+{
+  for (Line *p = label; p && !p->locked && !p->unsupported; p = p->next) {
+    if (p->op != OP_NONE && p->op != OP_LABEL) {
+      return p->op == OP_JMP ? p->target : NULL;
+    }
+  }
+  return NULL;
 }
 
 // JMP L1 / ... / L1: JMP L2 -> JMP L2
 static Line *follow_jumps(Line *label)
 {
-  Line *p = label;
-  while (p->jump_target && !p->visited) {
-    p->visited = true;
-    p = p->jump_target;
+  Line *fast = label;
+  Line *target;
+  while ((target = jump_target(label))) {
+    label = target;
+    fast = jump_target(jump_target(fast));
+    if (label == fast) {
+      return NULL;
+    }
   }
-
-  // A visited label without a final target leads to a cycle.
-  Line *dest = p->visited ? p->final_target : p;
-  if (!dest) {
-    return NULL;
-  }
-  while (label->jump_target && !label->final_target) {
-    label->final_target = dest;
-    label = label->jump_target;
-  }
-  return dest;
-}
-
-static void redirect_jump(Line *line, Line *target)
-{
-  line->operand = target->label;
-  line->target = target;
+  return label;
 }
 
 static bool resolve_jump_chains(Program *prog)
 {
-  Line *target = NULL;
-  for (Line *line = prog->tail; line; line = line->prev) {
-    if (line->locked || line->unsupported) {
-      target = NULL;
-    } else if (line->op == OP_LABEL) {
-      line->jump_target = target;
-      line->visited = false;
-      line->final_target = NULL;
-    } else if (line->op != OP_NONE) {
-      target = line->op == OP_JMP ? line->target : NULL;
-    }
-  }
-
   bool changed = false;
   for (Line *line = prog->head; line; line = line->next) {
     if (line->locked || line->op != OP_JMP || !line->target) {
@@ -3101,7 +3039,8 @@ static bool resolve_jump_chains(Program *prog)
     }
     Line *dest = follow_jumps(line->target);
     if (dest && dest != line->target) {
-      redirect_jump(line, dest);
+      line->operand = dest->label;
+      line->target = dest;
       changed = true;
     }
   }
@@ -3148,29 +3087,6 @@ static bool try_merge_branches(Program *prog, Line *second)
   second->op = op;
   second->mode = address_mode(op, second->operand);
   remove_instruction(prog, first);
-  return true;
-}
-
-static bool try_remove_unreachable(Program *prog, Line *line)
-{
-  Flow flow = instructions[line->op].flow;
-  if (flow != JUMP && flow != RETURN) {
-    return false;
-  }
-
-  Line *p = line->next;
-  if (!p || p->locked || p->unsupported) {
-    return false;
-  }
-  if (p->op == OP_NONE || p->op == OP_LABEL
-      || instructions[p->op].flow == DIRECTIVE) {
-    return false;
-  }
-  if (!strncmp(p->comment, ";@", 2)) {
-    return false;
-  }
-
-  remove_instruction(prog, p);
   return true;
 }
 
@@ -3227,9 +3143,6 @@ static bool simplify_branches(Program *prog)
       next = line->next;
       continue;
     }
-    while (try_remove_unreachable(prog, line)) {
-      changed = true;
-    }
     next = line->next;
     if (try_merge_branches(prog, line)) {
       changed = true;
@@ -3245,7 +3158,15 @@ static bool simplify_known_branches(Program *prog)
   for (Line *line = prog->head; line; line = next) {
     next = line->next;
     Flow flow = instructions[line->op].flow;
-    if ((flow != BXX && flow != JXX) || !line->target || is_register_barrier(line)) {
+    if (is_register_barrier(line) || line->op == OP_LABEL || line->op == OP_NONE) {
+      continue;
+    }
+    if (!line->before.conditions) {
+      remove_instruction(prog, line);
+      changed = true;
+      continue;
+    }
+    if ((flow != BXX && flow != JXX) || !line->target) {
       continue;
     }
 
@@ -3531,7 +3452,7 @@ static bool can_move_tsx(const Line *label)
 static Line *find_movable_tsx(Line *head)
 {
   for (Line *label = head; label; label = label->next) {
-    if (label->op != OP_LABEL || label->entry || !label->reached || is_register_barrier(label)) {
+    if (label->op != OP_LABEL || label->entry || !label->before.conditions || is_register_barrier(label)) {
       continue;
     }
     if (!label->prev || is_register_barrier(label->prev)) {
@@ -3662,17 +3583,6 @@ static bool remove_stack_transfer(Program *prog)
     Line *dst = push->prev;
     if (dst && dst->op == src && !is_register_barrier(dst)
         && !strpbrk(dst->operand, ".*")) {
-      Line *next = pull->next;
-      // Load the tested register last. Leave carry handling to TSTA/TSTB.
-      if (next && next->op == (from_b ? OP_TSTA : OP_TSTB) && !is_register_barrier(next)) {
-        char *operand = dst->operand;
-        AddrMode mode = dst->mode;
-        dst->operand = load->operand;
-        dst->mode = load->mode;
-        load->operand = operand;
-        load->mode = mode;
-        dst = load;
-      }
       dst->op = from_b ? OP_LDAA : OP_LDAB;
       remove_instruction(prog, push);
     } else {

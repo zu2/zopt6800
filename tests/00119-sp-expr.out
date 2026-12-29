@@ -1,3 +1,4 @@
+	.export	Test2
 	tsx
 	stx	@tmp
 	ldaa	@tmp
@@ -12,6 +13,7 @@
 	ins
 	rts
 
+Test2:
 	beq	L1
 	ldx	@bp
 	txs

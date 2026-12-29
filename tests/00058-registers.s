@@ -1,3 +1,5 @@
+	.export Test2
+	.export Test3
 	ldab #10
 	stab _foo
 	tba
@@ -15,6 +17,7 @@
 	pulb
 	jsr _f
 	rts
+Test2:
 	ldaa _m
 	tab
 	staa _n
@@ -35,6 +38,7 @@ L1:	nop
 	tab
 ;@opt on
 	rts
+Test3:
 	ldaa #255
 	inca
 	deca

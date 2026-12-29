@@ -1,3 +1,7 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
 ; A changes, but memory retains its old value.
 	ldaa #5
 	staa buf
@@ -12,6 +16,7 @@
 	rts
 
 ; TAB and TBA do not discard a memory-only value.
+Test2:
 	ldaa #7
 	staa buf
 	ldab #9
@@ -23,6 +28,7 @@
 	rts
 
 ; Two memory bytes remain equal without a register.
+Test3:
 	staa buf
 	staa buf+1
 	pula
@@ -33,6 +39,7 @@
 	rts
 
 ; Symbolic byte expressions survive in memory.
+Test4:
 	ldx #foo
 	stx buf
 	ldx #bar
@@ -44,6 +51,7 @@
 	rts
 
 ; A partial value survives the last register overwrite.
+Test5:
 	anda #15
 	staa buf
 	pula

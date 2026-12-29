@@ -1,3 +1,10 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
+	.export Test7
+	.export Test8
 ; TAB shares partial bits and INCB separates B.
 	anda #127
 	tab
@@ -9,6 +16,7 @@
 	rts
 
 ; CBA combines complementary bits.
+Test2:
 	anda #127
 	orab #1
 	cba
@@ -23,6 +31,7 @@
 L1:	rts
 
 ; Equal masks do not imply equal values.
+Test3:
 	anda #127
 	andb #127
 	cba
@@ -30,6 +39,7 @@ L1:	rts
 	rts
 
 ; Different known bits imply unequal values.
+Test4:
 	anda #127
 	orab #128
 	cba
@@ -37,6 +47,7 @@ L1:	rts
 	rts
 
 ; Stored value retains partial bits.
+Test5:
 	anda #127
 	staa value
 	ldab other
@@ -46,6 +57,7 @@ L1:	rts
 	rts
 
 ; A store invalidates memory equality, not register bits.
+Test6:
 	anda #127
 	staa value
 	ldab other
@@ -58,6 +70,7 @@ L1:	rts
 	rts
 
 ; Disjoint values with partially known bits.
+Test7:
 	ldaa value
 	anda #1
 	ldab other
@@ -67,6 +80,7 @@ L1:	rts
 	rts
 
 ; Complementary masks and a third Value with the same number.
+Test8:
 	ldaa value
 	anda #1
 	ldab other

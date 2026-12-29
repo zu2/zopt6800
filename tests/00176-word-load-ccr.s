@@ -1,3 +1,19 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
+	.export Test7
+	.export Test8
+	.export Test9
+	.export Test10
+	.export Test11
+	.export Test12
+	.export Test13
+	.export Test14
+	.export Test15
+	.export Test16
+	.export Test17
 ; Immediate LDX/LDS: N, Z, V and C.
 	sec
 	sev
@@ -8,6 +24,7 @@
 	jcc fail
 	rts
 
+Test2:
 	clc
 	sev
 	lds #0
@@ -17,12 +34,14 @@
 	jcs fail
 	rts
 
+Test3:
 	lds #$8000
 	jpl fail
 	jeq fail
 	rts
 
 ; Known bytes.
+Test4:
 	clra
 	staa ptr
 	staa ptr+1
@@ -35,6 +54,7 @@
 	rts
 
 ; XH bit 7 = 1.
+Test5:
 	oraa #$80
 	staa ptr
 	ldx ptr
@@ -46,6 +66,7 @@
 	rts
 
 ; XH = 0, XL unknown.
+Test6:
 	clra
 	staa ptr
 	ldx ptr
@@ -57,6 +78,7 @@
 	rts
 
 ; XL bit 0 = 1, XH unknown.
+Test7:
 	orab #1
 	stab ptr+1
 	ldx ptr
@@ -68,6 +90,7 @@
 	rts
 
 ; LDX 0,X: X = $8000, not [new X].
+Test8:
 	ldaa #$80
 	staa 0,x
 	clrb
@@ -84,6 +107,7 @@
 	rts
 
 ; Indexed zero loads.
+Test9:
 	clra
 	staa 0,x
 	staa 1,x
@@ -92,6 +116,7 @@
 	jmi fail
 	rts
 
+Test10:
 	clra
 	staa 0,x
 	staa 1,x
@@ -101,6 +126,7 @@
 	rts
 
 ; Indexed LDX with partial bits.
+Test11:
 	oraa #$80
 	staa 2,x
 	ldx 2,x
@@ -111,6 +137,7 @@
 	rts
 
 ; Indexed LDS with partial bits.
+Test12:
 	orab #1
 	stab 1,x
 	lds 0,x
@@ -119,6 +146,7 @@
 	rts
 
 ; LDS through old X; discard SP-relative expressions.
+Test13:
 	tsx
 	ldaa #$80
 	staa 0,x
@@ -132,6 +160,7 @@
 	rts
 
 ; X == SP after LDS ptr.
+Test14:
 	ldx ptr
 	lds ptr
 	inx
@@ -140,6 +169,7 @@
 	rts
 
 ; CPX: N/V from high-byte subtraction, Z from both bytes.
+Test15:
 	sec
 	ldx #$8000
 	cpx #$7fff
@@ -149,6 +179,7 @@
 	jcc fail
 	rts
 
+Test16:
 	ldx #$1200
 	cpx #$1201
 	jmi fail
@@ -156,6 +187,7 @@
 	jeq fail
 	rts
 
+Test17:
 	ldx #$1234
 	cpx #$1234
 	jmi fail

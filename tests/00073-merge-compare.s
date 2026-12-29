@@ -1,3 +1,6 @@
+	.export Test2
+	.export Test3
+	.export Test4
 	cmpa #7
 	jeq dead
 	suba #7
@@ -16,6 +19,7 @@ dead:
 	clrb
 	rts
 
+Test2:
 	cmpa #11
 	beq live
 	suba #11
@@ -48,6 +52,7 @@ live:
 	staa buf
 	bra entry
 
+Test3:
 	ldaa value
 	cmpa #9
 	beq reload
@@ -57,6 +62,7 @@ reload:
 	ldaa value
 	rts
 
+Test4:
 	cmpa @tmp
 	bne done
 	cmpa @tmp

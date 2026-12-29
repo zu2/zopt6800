@@ -1,3 +1,6 @@
+	.export Test2
+	.export Test3
+	.export Test4
 ; INX preserves N=V=C=1, even with unknown carry.
 	ldaa #1
 	staa ptr
@@ -13,6 +16,7 @@
 	rts
 
 ; DEX preserves N=V=C=0, even with unknown borrow.
+Test2:
 	ldaa #2
 	staa ptr
 	ldx ptr
@@ -25,6 +29,7 @@
 	rts
 
 ; INX and DEX preserve SP-relative expressions.
+Test3:
 	tsx
 	inx
 	txs
@@ -35,6 +40,7 @@
 	rts
 
 ; Retain symbolic expressions across INX and DEX.
+Test4:
 	ldx #foo+255
 	inx
 	ldx #foo+256

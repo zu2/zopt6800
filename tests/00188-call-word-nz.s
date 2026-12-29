@@ -1,3 +1,6 @@
+	.export Test2
+	.export Test3
+	.export Test4
 ; Both X and Z survive the call.
 	ldx ptr
 	jsr keep_xz
@@ -8,6 +11,7 @@
 L1:	rts
 
 ; X survives, but Z may describe another value.
+Test2:
 	ldx ptr
 	jsr keep_x
 	bne L2
@@ -17,6 +21,7 @@ L1:	rts
 L2:	rts
 
 ; Z survives, but X may have changed.
+Test3:
 	ldx ptr
 	jsr keep_z
 	bne L3
@@ -26,6 +31,7 @@ L2:	rts
 L3:	rts
 
 ; Neither X nor Z survives.
+Test4:
 	ldx ptr
 	jsr keep_b
 	bne L4

@@ -1,3 +1,5 @@
+	.export	Test2
+	.export	Test3
 	tsx
 	stx	ptr
 	ldab	2,x
@@ -5,12 +7,14 @@
 	stab	result
 	rts
 
+Test2:
 	ldx	#foo
 	stx	ptr
 	cmpb	#3
 	stx	result
 	rts
 
+Test3:
 	ldaa	#10
 	cmpa	#20
 	staa	result

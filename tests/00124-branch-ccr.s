@@ -1,3 +1,13 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
+	.export Test7
+	.export Test8
+	.export Test9
+	.export Test10
+	.export Test11
 ; Z on both paths; CMPA equality still records A.
 	cmpa #7
 	beq L1
@@ -12,6 +22,7 @@ L1:	ins
 L2:	rts
 
 ; C on both paths; INCA preserves C.
+Test2:
 	jcs L3
 	inca
 	bcs L4
@@ -23,6 +34,7 @@ L3:	inca
 L4:	rts
 
 ; N on both paths.
+Test3:
 	bpl L5
 	ins
 	bpl L6
@@ -34,6 +46,7 @@ L5:	ins
 L6:	rts
 
 ; V on both paths.
+Test4:
 	bvc L7
 	ins
 	bvc L8
@@ -45,6 +58,7 @@ L7:	ins
 L8:	rts
 
 ; BHI taken: C=0, Z=0.
+Test5:
 	bhi L9
 	rts
 L9:	ins
@@ -55,6 +69,7 @@ L9:	ins
 L10:	rts
 
 ; BLS fallthrough: C=0, Z=0.
+Test6:
 	bls L11
 	ins
 	bcs L12
@@ -66,6 +81,7 @@ L12:	stab buf
 	rts
 
 ; BGT taken with V=0: N=0, Z=0.
+Test7:
 	clv
 	jgt L13
 	rts
@@ -77,6 +93,7 @@ L13:	ins
 L14:	rts
 
 ; BGT taken with V unknown: Z=0, N and V unknown.
+Test8:
 	bgt L15
 	rts
 L15:	ins
@@ -86,6 +103,7 @@ L15:	ins
 L16:	rts
 
 ; Different C on incoming paths.
+Test9:
 	bcs L17
 	ins
 L17:	bcs L18
@@ -93,6 +111,7 @@ L17:	bcs L18
 L18:	rts
 
 ; A write to CCR kills the incoming fact.
+Test10:
 	bne L19
 	tsta
 	bne L20
@@ -102,6 +121,7 @@ L20:	stab buf
 	rts
 
 ; Unresolved target still gives Z=1 on fallthrough.
+Test11:
 	jne external
 	ins
 	bne L21

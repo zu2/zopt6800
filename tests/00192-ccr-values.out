@@ -1,3 +1,9 @@
+	.export	Test2
+	.export	Test3
+	.export	Test4
+	.export	Test5
+	.export	Test6
+	.export	Test7
 	; SEC: N == V. CLV: N unknown.
 	bge	L1
 	rts
@@ -8,6 +14,7 @@ L1:
 	rts
 
 	; BLS / CLC: Z unknown.
+Test2:
 	bhi	L2
 	clc
 	jeq	unknown
@@ -16,6 +23,7 @@ L2:
 	rts
 
 	; BLS / SEV: C=0 => Z=1.
+Test3:
 	bls	L3
 	rts
 L3:
@@ -26,6 +34,7 @@ L4:
 	rts
 
 	; Merge: C=0 || Z=1.
+Test4:
 	bcc	L5
 	beq	L5
 	rts
@@ -33,6 +42,7 @@ L5:
 	rts
 
 	; TAP $10/$28: N distinguishes H/I.
+Test5:
 	bcs	L7
 	ldaa	#$10
 	tap
@@ -51,6 +61,7 @@ L9:
 	rts
 
 	; CPX BGT: XH == $12 possible.
+Test6:
 	ldaa	#$12
 	staa	ptr
 	ldab	value
@@ -67,6 +78,7 @@ L10:
 	rts
 
 	; CPX / INX: N/V unchanged.
+Test7:
 	cpx	#$4000
 	blt	L11
 	rts

@@ -1,3 +1,8 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
 ; C=1 or Z=1 on incoming paths.
 	bcs L1
 	bne other
@@ -8,6 +13,7 @@ L2:	ins
 	rts
 
 ; N=V on both paths, neither flag is known at L5.
+Test2:
 	bmi L3
 	bvs other
 	bra L5
@@ -17,6 +23,7 @@ L5:	ins
 	rts
 
 ; Different relations at L7.
+Test3:
 	bge L7
 	ins
 L7:	ins
@@ -24,6 +31,7 @@ L7:	ins
 	rts
 
 ; Back edge invalidates V.
+Test4:
 	bge L8
 	rts
 L8:	ins
@@ -32,6 +40,7 @@ L8:	ins
 	bra L8
 
 ; C=1 still implies BLS after a call that changes Z.
+Test5:
 	bcs L9
 	bne other
 	bra L10
@@ -41,6 +50,7 @@ L10:	ins
 	rts
 
 ; A call preserving N/V preserves BGE.
+Test6:
 	bge L11
 	rts
 L11:	jsr nv

@@ -1,9 +1,11 @@
+	.export	Test2
 	ldab	buf
 L1:
 	nop
 	bne	L1
 	rts
 
+Test2:
 	ldab	buf
 L2:
 	incb

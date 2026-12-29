@@ -1,3 +1,4 @@
+	.export	Test2
 	ldab	#<symbol
 	inca
 	psha
@@ -25,6 +26,7 @@
 	staa	h
 	rts
 
+Test2:
 	decb
 	tsta
 	rts

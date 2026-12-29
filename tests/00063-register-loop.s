@@ -1,3 +1,4 @@
+	.export Test2
 	ldab buf
 	stab buf+1
 	tba
@@ -7,6 +8,7 @@ L1:	clr buf+1
 	ins
 	bne L1
 	rts
+Test2:
 	ldab #3
 	ldaa #7
 	jmp L4

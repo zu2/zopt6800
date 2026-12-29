@@ -1,3 +1,7 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
 	ldab buf
 	cmpb #3
 	ldab buf
@@ -6,6 +10,7 @@
 	incb
 L1:	rts
 
+Test2:
 	ldab buf
 	cmpb #3
 	ldab buf
@@ -15,6 +20,7 @@ L1:	rts
 L2:	clra
 	rts
 
+Test3:
 	stab buf
 	inx
 	ldab buf
@@ -23,6 +29,7 @@ L2:	clra
 L3:	clra
 	rts
 
+Test4:
 	stab buf
 	inx
 	ldab buf
@@ -31,6 +38,7 @@ L3:	clra
 L4:	clra
 	rts
 
+Test5:
 	ldx #buf+1
 L5:	ldx #buf+1
 	cpx end

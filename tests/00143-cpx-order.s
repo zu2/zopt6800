@@ -1,3 +1,10 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
+	.export Test7
+	.export Test8
 ; XH >= 64, signed.
 	cpx #16384
 	blt L1
@@ -11,6 +18,7 @@
 L1:	rts
 
 ; XH < -64, signed.
+Test2:
 	cpx #49152
 	bge L2
 	stx ptr
@@ -23,6 +31,7 @@ L1:	rts
 L2:	rts
 
 ; XL equal: BGT requires XH > 63.
+Test3:
 	ldab #16
 	stab ptr+1
 	ldx ptr
@@ -38,6 +47,7 @@ L2:	rts
 L3:	rts
 
 ; XL unequal and smaller: BGT also allows XH equality.
+Test4:
 	ldab #15
 	stab ptr+1
 	ldx ptr
@@ -53,6 +63,7 @@ L3:	rts
 L4:	rts
 
 ; XL unequal: BLE requires XH < 64.
+Test5:
 	anda #127
 	staa ptr
 	ldab #15
@@ -68,6 +79,7 @@ L4:	rts
 L5:	rts
 
 ; XL unknown: BLE also allows XH equality.
+Test6:
 	anda #127
 	staa ptr
 	ldx ptr
@@ -83,6 +95,7 @@ L5:	rts
 L6:	rts
 
 ; CPX does not set C.
+Test7:
 	cpx #32768
 	bcs L7
 	rts
@@ -93,6 +106,7 @@ L7:	stx ptr
 	rts
 
 ; Memory operand: high-byte comparison refines A and B too.
+Test8:
 	anda #127
 	oraa #32
 	staa ptr

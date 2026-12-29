@@ -1,3 +1,4 @@
+	.export	TestIO
 	tsx
 	ldaa	3,x
 	ldab	7,x
@@ -21,17 +22,17 @@
 
 	.code
 	tsx
-	ldab	2,x
 	ldaa	1,x
+	ldab	2,x
+	tsta
 	bne	L1
 	inx
 L1:
-	clc
 	rts
 
 	.code
-	ldaa	#5
 	ldab	_a
+	ldaa	#5
 	tstb
 	adca	#1
 	rts
@@ -40,4 +41,11 @@ L1:
 	pshb
 	ldab	0,x
 	pula
+	rts
+
+	.code
+TestIO:
+	ldaa	$8000
+	ldab	$8001
+	tsta
 	rts

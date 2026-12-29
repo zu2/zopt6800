@@ -1,9 +1,15 @@
+	.export	Test2
+	.export	Test3
+	.export	Test4
+	.export	Test5
 	tab
 	rts
 
+Test2:
 	tba
 	rts
 
+Test3:
 	tab
 	cmpa	#1
 	tba
@@ -12,10 +18,12 @@
 L1:
 	rts
 
+Test4:
 	tstb
 	adca	#0
 	rts
 
+Test5:
 	tsx
 	psha
 	txs

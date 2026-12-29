@@ -1,3 +1,5 @@
+	.export Test2
+	.export Test3
 	ldab buf
 	cmpb #3
 	ldab buf
@@ -11,6 +13,7 @@ L2:
 	clra
 	rts
 
+Test2:
 	ldab buf
 L3:
 	tstb
@@ -22,6 +25,7 @@ L4:
 	clra
 	rts
 
+Test3:
 	tsx
 	stab 0,x
 	cmpb #3

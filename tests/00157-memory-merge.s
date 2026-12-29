@@ -1,3 +1,7 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
 ; Different registers on each path, same memory value.
 	tsta
 	bmi L1
@@ -13,6 +17,7 @@ L2:	ldx #0
 	rts
 
 ; Keep the common known bits, not a constant.
+Test2:
 	tsta
 	bmi L3
 	ldaa #4
@@ -29,6 +34,7 @@ L4:	pula
 	rts
 
 ; Keep memory equality on both paths without register equality.
+Test3:
 	tsta
 	bmi L5
 	staa buf
@@ -45,6 +51,7 @@ L6:	ldaa buf
 	rts
 
 ; Memory equality is lost if either path writes a different byte.
+Test4:
 	staa buf
 	staa buf+1
 	tstb
@@ -57,6 +64,7 @@ L7:	pula
 	rts
 
 ; A location missing from one path must not survive merging.
+Test5:
 	tsta
 	beq L8
 	clr buf

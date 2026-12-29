@@ -1,3 +1,13 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
+	.export Test7
+	.export Test8
+	.export Test9
+	.export Test10
+	.export Test11
 ; LDS reload: X=SP+1 unchanged.
 	lds ptr
 	tsx
@@ -5,12 +15,14 @@
 	tsx
 	rts
 
+Test2:
 	lds #$1234
 	tsx
 	lds #$1234
 	tsx
 	rts
 
+Test3:
 	lds #frame
 	tsx
 	lds #frame
@@ -18,6 +30,7 @@
 	rts
 
 ; Different SP invalidates X=SP+1.
+Test4:
 	lds ptr
 	tsx
 	stx saved
@@ -26,6 +39,7 @@
 	rts
 
 ; Indexed LDS reload preserves stack locations.
+Test5:
 	lds #$1234
 	tsx
 	sts 2,x
@@ -39,6 +53,7 @@
 	rts
 
 ; Indexed LDX reload preserves X=SP+1.
+Test6:
 	lds ptr
 	tsx
 	stx 2,x
@@ -47,6 +62,7 @@
 	rts
 
 ; LDX reads old X, not new X.
+Test7:
 	ldaa #$80
 	staa 0,x
 	clrb
@@ -59,6 +75,7 @@
 	rts
 
 ; Indexed LDS changes SP, not X.
+Test8:
 	lds ptr
 	tsx
 	ldaa #$80
@@ -73,6 +90,7 @@
 	rts
 
 ; LDS restores N/Z/V, not H/I/C.
+Test9:
 	lds #$8000
 	tsx
 	ldaa #$0f
@@ -92,6 +110,7 @@
 	rts
 
 ; Unknown N/Z must be restored.
+Test10:
 	lds ptr
 	clra
 	lds ptr
@@ -99,6 +118,7 @@
 	rts
 
 ; Numeric absolute addresses are not tracked.
+Test11:
 	lds $8000
 	lds $8000
 	rts

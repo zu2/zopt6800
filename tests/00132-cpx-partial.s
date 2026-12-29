@@ -1,3 +1,10 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
+	.export Test7
+	.export Test8
 ; XH=128, XL unknown: high-byte subtraction overflows.
 	ldaa #128
 	staa ptr
@@ -11,6 +18,7 @@
 	rts
 
 ; XH=128, XL unknown: equal high bytes.
+Test2:
 	ldaa #128
 	staa ptr
 	ldx ptr
@@ -21,6 +29,7 @@
 	rts
 
 ; XH unknown, XL=1: unequal low bytes.
+Test3:
 	ldab #1
 	stab ptr+1
 	ldx ptr
@@ -31,6 +40,7 @@
 	rts
 
 ; XH unknown, XL=1: equal low bytes.
+Test4:
 	ldab #1
 	stab ptr+1
 	ldx ptr
@@ -41,6 +51,7 @@
 	rts
 
 ; Memory operand: only high byte matches.
+Test5:
 	ldx ptr
 	stab ptr+1
 	cpx ptr
@@ -50,6 +61,7 @@
 	rts
 
 ; Memory operand: only low byte differs.
+Test6:
 	ldab #1
 	stab ptr+1
 	ldx ptr
@@ -62,6 +74,7 @@
 	rts
 
 ; LDX/STX: high known, low unknown.
+Test7:
 	ldaa #128
 	staa ptr
 	ldx ptr
@@ -73,6 +86,7 @@
 	rts
 
 ; LDX/STX: low nonzero, high unknown.
+Test8:
 	ldab #1
 	stab ptr+1
 	ldx ptr

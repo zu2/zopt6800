@@ -1,3 +1,21 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
+	.export Test7
+	.export Test8
+	.export Test9
+	.export Test10
+	.export Test11
+	.export Test12
+	.export Test13
+	.export Test14
+	.export Test15
+	.export Test16
+	.export Test17
+	.export Test18
+	.export Test19
 ; CMP: A == [value].
 	ldaa value
 	cmpa value
@@ -11,6 +29,7 @@
 	rts
 
 ; CMP: same symbolic byte.
+Test2:
 	ldab #<symbol
 	cmpb #<symbol
 	jne fail
@@ -18,6 +37,7 @@
 	rts
 
 ; CBA/SBA: A == B.
+Test3:
 	ldaa value
 	tab
 	cba
@@ -32,6 +52,7 @@
 	rts
 
 ; SUB/EOR: equal operands.
+Test4:
 	ldab value
 	subb value
 	jne fail
@@ -40,6 +61,7 @@
 	ldab #0
 	rts
 
+Test5:
 	ldaa #>symbol
 	sec
 	eora #>symbol
@@ -49,6 +71,7 @@
 	rts
 
 ; SBC: C=0 and C=1.
+Test6:
 	ldaa value
 	clc
 	sbca value
@@ -57,6 +80,7 @@
 	jvs fail
 	rts
 
+Test7:
 	ldab value
 	sec
 	sbcb value
@@ -67,6 +91,7 @@
 	rts
 
 ; SBC: unknown C.
+Test8:
 	ldaa value
 	sbca value
 	jvs unknown
@@ -74,6 +99,7 @@
 	rts
 
 ; BIT/AND: either operand is zero.
+Test9:
 	ldaa value
 	sec
 	bita #0
@@ -84,6 +110,7 @@
 	jeq unknown
 	rts
 
+Test10:
 	clra
 	sec
 	bita value
@@ -91,6 +118,7 @@
 	jcc fail
 	rts
 
+Test11:
 	clrb
 	stab zero
 	ldaa value
@@ -99,12 +127,14 @@
 	rts
 
 ; OR: either operand is 255.
+Test12:
 	ldaa #255
 	oraa value
 	jpl fail
 	jeq fail
 	rts
 
+Test13:
 	ldaa #255
 	staa ones
 	ldab value
@@ -114,6 +144,7 @@
 	rts
 
 ; CPX: equal symbolic word, C unchanged.
+Test14:
 	ldx #symbol+2
 	sec
 	cpx #symbol+2
@@ -124,6 +155,7 @@
 	rts
 
 ; CPX: X == [ptr].
+Test15:
 	ldx ptr
 	clc
 	cpx ptr
@@ -134,6 +166,7 @@
 	rts
 
 ; A store breaks equality.
+Test16:
 	ldaa value
 	stab value
 	cmpa value
@@ -141,6 +174,7 @@
 	rts
 
 ; INCB separates B from A.
+Test17:
 	ldaa value
 	tab
 	incb
@@ -149,6 +183,7 @@
 	rts
 
 ; CPX: a store overwrites one byte.
+Test18:
 	ldx ptr
 	stab ptr+1
 	cpx ptr
@@ -156,6 +191,7 @@
 	rts
 
 ; CPX: different expressions.
+Test19:
 	ldx #symbol
 	cpx #symbol+1
 	jne unknown

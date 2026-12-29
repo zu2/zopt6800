@@ -1,3 +1,6 @@
+	.export Test2
+	.export Test3
+	.export Test4
 	ldx ptr
 	beq L1
 	ldab 0,x
@@ -8,6 +11,7 @@ L1:
 	ldab 1,x
 	rts
 
+Test2:
 	ldab buf
 	beq L2
 	clra
@@ -16,6 +20,7 @@ L2:
 	addb #3
 	rts
 
+Test3:
 	ldab buf
 	beq L3
 	incb
@@ -26,6 +31,7 @@ L3:
 	clra
 	rts
 
+Test4:
 	ldab buf
 	beq L4
 	cmpb #5

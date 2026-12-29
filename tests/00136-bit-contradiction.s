@@ -1,3 +1,6 @@
+	.export Test2
+	.export Test3
+	.export Test4
 ; Z=0 and A=$00 contradict each other.
 	anda #128
 	beq L3
@@ -10,6 +13,7 @@ L2:	stab result
 L3:	rts
 
 ; Same contradiction on fallthrough.
+Test2:
 	anda #128
 	beq L6
 	ins
@@ -21,6 +25,7 @@ L5:	stab result
 L6:	rts
 
 ; With two possibly set bits, N=0 is possible.
+Test3:
 	anda #129
 	beq L9
 	ins
@@ -32,6 +37,7 @@ L8:	stab result
 L9:	rts
 
 ; Back edge makes a previously contradictory path possible.
+Test4:
 	ldab #7
 	anda #128
 	beq L12

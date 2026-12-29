@@ -1,3 +1,6 @@
+	.export Test2
+	.export Test3
+	.export Test4
 ; Never taken: B=7 at L2.
 	ldaa #1
 	tsta
@@ -9,6 +12,7 @@ L2:	stab result
 	rts
 
 ; Always taken: A=7 at L4.
+Test2:
 	ldab #0
 	beq L3
 	ldaa #8
@@ -18,6 +22,7 @@ L4:	staa result
 	rts
 
 ; Back edge makes L6 reachable.
+Test3:
 	ldaa #7
 	ldab #0
 L5:	tstb
@@ -28,6 +33,7 @@ L6:	staa result
 	rts
 
 ; Back edge makes fallthrough reachable.
+Test4:
 	ldaa #9
 	ldab #1
 L7:	tstb

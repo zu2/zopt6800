@@ -1,3 +1,6 @@
+	.export Test2
+	.export Test3
+	.export Test4
 ; A=32..63 or 96..127, B=0..63. A < B.
 	anda #127
 	oraa #32
@@ -12,6 +15,7 @@
 L1:	rts
 
 ; A=128..191, B=160..191 or 224..255. Signed A > B.
+Test2:
 	anda #63
 	oraa #128
 	orab #160
@@ -25,6 +29,7 @@ L1:	rts
 L2:	rts
 
 ; CMP memory: B == [value].
+Test3:
 	anda #127
 	oraa #32
 	andb #63
@@ -39,6 +44,7 @@ L2:	rts
 L3:	rts
 
 ; Equal masks do not imply equal operands.
+Test4:
 	anda #63
 	andb #63
 	cba

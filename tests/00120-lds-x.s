@@ -1,3 +1,5 @@
+	.export Test2
+	.export Test3
 	ldx	@bp
 	stx	@bp
 	lds	@bp
@@ -6,6 +8,7 @@
 	ldx	0,x
 	rts
 
+Test2:
 	ldx	@bp
 	stx	saved
 	stab	@bp+1
@@ -14,6 +17,7 @@
 	ldx	0,x
 	rts
 
+Test3:
 	stx	2,x
 	lds	2,x
 	tsx

@@ -1,75 +1,112 @@
+	.export	Test2
+	.export	Test3
+	.export	Test4
+	.export	Test5
+	.export	Test6
+	.export	Test7
+	.export	Test8
+	.export	Test9
+	.export	Test10
+	.export	Test11
+	.export	Test12
+	.export	Test13
+	.export	Test14
+	.export	Test15
+	.export	Test16
+	.export	Test17
+	.export	Test18
+	.export	Test19
+	.export	Test20
+	.export	Test21
+	.export	Test22
+	.export	Test23
+	.export	Test24
 	ldaa	#128
 	staa	buf
 	rts
 
+Test2:
 	sec
 	ldab	#0
 	stab	buf
 	rts
 
+Test3:
 	ldaa	#1
 	tap
 	tsta
 	stab	buf
 	rts
 
+Test4:
 	ldaa	#128
 	tap
 	tab
 	stab	buf
 	rts
 
+Test5:
 	clrb
 	tap
 	tba
 	staa	buf
 	rts
 
+Test6:
 	clra
 	tap
 	stab	buf
 	rts
 
+Test7:
 	ldx	#$8000
 	stx	buf
 	rts
 
+Test8:
 	ldx	#$ffff
 	sec
 	inx
 	stx	buf
 	rts
 
+Test9:
 	ldx	#0
 	dex
 	stx	buf
 	rts
 
+Test10:
 	ldx	#$100
 	tsta
 	stx	buf
 	rts
 
+Test11:
 	ldaa	#127
 	inca
 	staa	buf
 	rts
 
+Test12:
 	ldab	#128
 	decb
 	stab	buf
 	rts
 
+Test13:
 	ldaa	#255
 	inca
 	staa	buf
 	rts
 
+Test14:
 	ldab	#1
 	decb
 	stab	buf
 	rts
 
+Test15:
 	bcs	L15
 	ldaa	#1
 	bra	L16
@@ -79,6 +116,7 @@ L16:
 	staa	buf
 	rts
 
+Test16:
 	bcs	L18
 	clra
 	bra	L19
@@ -90,34 +128,41 @@ L19:
 L20:
 	rts
 
+Test17:
 	ldab	#1
 	cmpb	#2
 	stab	buf
 	rts
 
+Test18:
 	ldaa	#1
 	bita	#2
 	rts
 
+Test19:
 	ldx	#symbol
 	beq	L23
 	stx	buf
 L23:
 	rts
 
+Test20:
 	ldaa	#128
 	rts
 
+Test21:
 	ldx	#$8000
 	tsta
 	stx	buf
 	stab	buf
 	rts
 
+Test22:
 	ldx	#1
 	stx	buf
 	rts
 
+Test23:
 	ldaa	#127
 	ldab	#255
 	addb	#1
@@ -125,6 +170,7 @@ L23:
 	staa	buf
 	rts
 
+Test24:
 	ldaa	#1
 	clrb
 	subb	#1

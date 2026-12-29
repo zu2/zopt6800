@@ -1,3 +1,16 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
+	.export Test7
+	.export Test8
+	.export Test9
+	.export Test10
+	.export Test11
+	.export Test12
+	.export Test13
+	.export Test14
 ; CBA: both bytes describe SP high.
 	sts ptr
 	tsx
@@ -18,6 +31,7 @@ L1:
 	rts
 
 ; CMP: both bytes describe SP low.
+Test2:
 	sts ptr
 	tsx
 	dex
@@ -36,6 +50,7 @@ L2:
 	rts
 
 ; SUB: equal SP high bytes.
+Test3:
 	sts ptr
 	tsx
 	dex
@@ -54,6 +69,7 @@ L3:
 	rts
 
 ; EOR: equal SP low bytes.
+Test4:
 	sts ptr
 	tsx
 	dex
@@ -71,6 +87,7 @@ L4:
 	rts
 
 ; CPX: both bytes describe SP.
+Test5:
 	sts ptr
 	tsx
 	dex
@@ -88,6 +105,7 @@ L5:
 	rts
 
 ; Different bytes of SP need not match.
+Test6:
 	sts ptr
 	tsx
 	dex
@@ -104,6 +122,7 @@ L6:
 	rts
 
 ; SBC: equal SP low bytes, unknown carry.
+Test7:
 	sts ptr
 	tsx
 	dex
@@ -121,6 +140,7 @@ L7:
 	rts
 
 ; Different SP offsets need not match.
+Test8:
 	sts ptr
 	tsx
 	stx ptr+2
@@ -135,6 +155,7 @@ L8:
 	rts
 
 ; Both paths preserve SP equality.
+Test9:
 	sts ptr
 	tsx
 	dex
@@ -151,6 +172,7 @@ L9:
 	rts
 
 ; One path overwrites the saved SP high byte.
+Test10:
 	sts ptr
 	tsx
 	dex
@@ -167,6 +189,7 @@ L10:
 	rts
 
 ; Loop: SP equality survives the back edge.
+Test11:
 	sts ptr
 	tsx
 	dex
@@ -187,6 +210,7 @@ L11:
 	rts
 
 ; Loop: the back edge breaks SP equality.
+Test12:
 	sts ptr
 	tsx
 	dex
@@ -206,6 +230,7 @@ L12:
 	rts
 
 ; Full Value table: saved SP values remain.
+Test13:
 	sts ptr
 	tsx
 	dex
@@ -226,6 +251,7 @@ L13:
 	rts
 
 ; Full Value table: saved SP values may be discarded.
+Test14:
 	sts ptr
 	tsx
 	dex

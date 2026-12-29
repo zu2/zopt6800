@@ -1,3 +1,12 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
+	.export Test7
+	.export Test8
+	.export Test9
+	.export Test10
 ; AND/OR/EOR/COM and shifts.
 	anda #15
 	oraa #128
@@ -14,6 +23,7 @@
 	rts
 
 ; ROL: known input C, then known output C.
+Test2:
 	anda #127
 	sec
 	rola
@@ -24,6 +34,7 @@
 	rts
 
 ; ROL with unknown input C.
+Test3:
 	anda #1
 	rola
 	jcs fail
@@ -35,6 +46,7 @@
 	rts
 
 ; ASR: sign bit propagates.
+Test4:
 	orab #128
 	asrb
 	ldaa other
@@ -45,6 +57,7 @@
 	rts
 
 ; BMI/BPL: N survives later CCR writes.
+Test5:
 	tsta
 	bmi L1
 	ldab other
@@ -57,6 +70,7 @@ L1:	ldab other
 	rts
 
 ; BIT: Z=1 clears every tested bit.
+Test6:
 	bita #3
 	bne L2
 	ldab other
@@ -67,6 +81,7 @@ L1:	ldab other
 L2:	rts
 
 ; BIT: Z=0 sets a single tested bit.
+Test7:
 	bitb #4
 	beq L3
 	ldaa other
@@ -75,6 +90,7 @@ L2:	rts
 L3:	rts
 
 ; BIT: multiple tested bits need not all be set.
+Test8:
 	bita #3
 	beq L4
 	ldab other
@@ -83,6 +99,7 @@ L3:	rts
 L4:	rts
 
 ; BIT #128: Z=0 implies N=1.
+Test9:
 	bita #128
 	beq L6
 	jpl fail
@@ -92,6 +109,7 @@ L4:	rts
 L6:	rts
 
 ; XH sign bit from CPX #0.
+Test10:
 	cpx #0
 	bmi L5
 	ldaa other

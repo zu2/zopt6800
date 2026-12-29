@@ -20,7 +20,7 @@
 17|ldx|ptr|A=8|B=7|X=SP+0
 18|jmp|L4|A=8|B=7|XH=[ptr]|XL=[ptr+1]
 19|ldx|other
-20|rts||XH=[other]|XL=[other+1]
+20|rts|
 21|||A=8|B=7|XH=[ptr]|XL=[ptr+1]
 21|nop||A=8|B=7|XH=[ptr]|XL=[ptr+1]
 22|ldab|buf|A=8|B=7|XH=[ptr]|XL=[ptr+1]

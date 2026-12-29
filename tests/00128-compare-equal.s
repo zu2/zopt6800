@@ -1,3 +1,13 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
+	.export Test7
+	.export Test8
+	.export Test9
+	.export Test10
+	.export Test11
 ; CMPA, equality on taken path.
 	cmpa #7
 	jeq L1
@@ -11,6 +21,7 @@ L1:	ins
 	rts
 
 ; CMPB, equality on fallthrough.
+Test2:
 	cmpb value
 	jne L2
 	ins
@@ -22,6 +33,7 @@ L1:	ins
 L2:	rts
 
 ; CBA: A == B, then A - B == 0.
+Test3:
 	cba
 	jne L3
 	ins
@@ -34,6 +46,7 @@ L2:	rts
 L3:	rts
 
 ; CBA with known B.
+Test4:
 	ldab #5
 	cba
 	jne L4
@@ -42,6 +55,7 @@ L3:	rts
 L4:	rts
 
 ; CPX: C unchanged.
+Test5:
 	sec
 	cpx ptr
 	jne L5
@@ -52,6 +66,7 @@ L4:	rts
 	stx result
 L5:	rts
 
+Test6:
 	cpx #symbol
 	jne L6
 	ins
@@ -62,6 +77,7 @@ L5:	rts
 L6:	rts
 
 ; BIT: A and C unchanged.
+Test7:
 	sec
 	bita #3
 	jne L7
@@ -72,6 +88,7 @@ L6:	rts
 	jeq unknown
 L7:	rts
 
+Test8:
 	tst value
 	bne L8
 	ins
@@ -80,6 +97,7 @@ L7:	rts
 L8:	rts
 
 ; N/Z refer to A.
+Test9:
 	tsta
 	bne L9
 	ins
@@ -88,6 +106,7 @@ L8:	rts
 L9:	rts
 
 ; Z=1 after ADD does not imply C=V=0.
+Test10:
 	adda #128
 	bne L10
 	ins
@@ -97,6 +116,7 @@ L9:	rts
 L10:	rts
 
 ; TAP: N and Z are independent.
+Test11:
 	tap
 	bne L11
 	ins

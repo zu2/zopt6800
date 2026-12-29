@@ -1,3 +1,8 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
 ; A+C+16=16..32, H and bit 4 unknown.
 	anda #15
 	adca #16
@@ -13,6 +18,7 @@
 	rts
 
 ; 128..143 + 127 + C = 255..271.
+Test2:
 	anda #15
 	oraa #128
 	adca #127
@@ -23,6 +29,7 @@
 	rts
 
 ; 32..47 - 16 - C = 15..31.
+Test3:
 	andb #15
 	orab #32
 	sbcb #16
@@ -38,6 +45,7 @@
 	rts
 
 ; Borrow can only occur for B=0 and C=1.
+Test4:
 	andb #15
 	sbcb #0
 	jvs fail
@@ -46,6 +54,7 @@
 	rts
 
 ; Known carry in: 0..15 + 15 + 1 = 16..31.
+Test5:
 	anda #15
 	sec
 	adca #15
@@ -59,6 +68,7 @@
 	rts
 
 ; Known borrow in: 0..15 - 15 - 1 = 240..255.
+Test6:
 	andb #15
 	sec
 	sbcb #15

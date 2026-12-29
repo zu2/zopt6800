@@ -2,20 +2,13 @@
 Ret:
 	rts
 Test:
-	bra	End
 	; dead
-	nop
-End:
 	rti
 	.byte	0
 	nop
 	rts
 	; comment
-	nop
-	rts
 
-	nop
-	rts
 	nop	;@opt off
 	;@opt off
 	rts

@@ -1,3 +1,7 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
 ; Both paths: A=B and N/Z match A and B.
 	tab
 	bcs L1
@@ -12,6 +16,7 @@ L2:	clc
 L3:	rts
 
 ; A=B only on one path, but N/Z match A on both.
+Test2:
 	tab
 	bcs L4
 	stab first
@@ -26,6 +31,7 @@ L5:	clc
 L6:	rts
 
 ; N/Z do not match A on one path.
+Test3:
 	tab
 	bcs L7
 	staa first
@@ -39,6 +45,7 @@ L8:	clc
 L9:	rts
 
 ; XH=A, XL=0 on both paths; N/Z originate in A or X.
+Test4:
 	clrb
 	stab ptr+1
 	ldaa ptr
@@ -56,6 +63,7 @@ L11:	clc
 L12:	rts
 
 ; Back edge changes A, so TSTA is still needed.
+Test5:
 	tab
 	stab result
 	clc

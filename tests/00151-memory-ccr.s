@@ -1,3 +1,8 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
 ; TST reads a known zero without changing memory.
 	clra
 	staa value
@@ -9,6 +14,7 @@
 	rts
 
 ; Partially known negative byte.
+Test2:
 	oraa #128
 	staa value
 	tst value
@@ -17,6 +23,7 @@
 	rts
 
 ; INC: signed overflow, C unchanged.
+Test3:
 	ldaa #127
 	staa value
 	sec
@@ -28,6 +35,7 @@
 	rts
 
 ; DEC: signed overflow, C unchanged.
+Test4:
 	ldab #128
 	stab value
 	clc
@@ -39,6 +47,7 @@
 	rts
 
 ; INC: 0..15 -> 1..16.
+Test5:
 	anda #15
 	staa value
 	inc value
@@ -48,6 +57,7 @@
 	rts
 
 ; Indexed DEC: 1 -> 0.
+Test6:
 	tsx
 	ldab #1
 	stab 0,x

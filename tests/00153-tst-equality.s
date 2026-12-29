@@ -1,3 +1,11 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
+	.export Test7
+	.export Test8
+	.export Test9
 ; TST establishes Z for A.
 	ldaa value
 	tst value
@@ -7,6 +15,7 @@
 L1:	rts
 
 ; TST establishes N for B.
+Test2:
 	ldab value
 	tst value
 	bpl L2
@@ -15,6 +24,7 @@ L1:	rts
 L2:	rts
 
 ; TST XH establishes N for X.
+Test3:
 	ldx ptr
 	tst ptr
 	bpl L3
@@ -23,6 +33,7 @@ L2:	rts
 L3:	rts
 
 ; TST XH establishes Z for X when XL=0.
+Test4:
 	clra
 	staa ptr+1
 	ldx ptr
@@ -33,6 +44,7 @@ L3:	rts
 L4:	rts
 
 ; TST XL establishes Z for X when XH=0.
+Test5:
 	clra
 	staa ptr
 	ldx ptr
@@ -43,6 +55,7 @@ L4:	rts
 L5:	rts
 
 ; Unknown XL: TST XH does not establish Z for X.
+Test6:
 	ldx ptr
 	tst ptr
 	bne L6
@@ -51,6 +64,7 @@ L5:	rts
 L6:	rts
 
 ; TST XL does not establish N for X.
+Test7:
 	ldx ptr
 	tst ptr+1
 	bpl L7
@@ -59,6 +73,7 @@ L6:	rts
 L7:	rts
 
 ; XH=XL: testing either byte establishes Z for X.
+Test8:
 	staa ptr
 	staa ptr+1
 	ldx ptr
@@ -69,6 +84,7 @@ L7:	rts
 L8:	rts
 
 ; TST leaves the load/store equality intact.
+Test9:
 	tsx
 	ldab 0,x
 	tst 0,x

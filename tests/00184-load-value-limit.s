@@ -1,3 +1,6 @@
+	.export Test2
+	.export Test3
+	.export Test4
 ; LDAA: the operand is discarded when allocating A.
 	ldaa #18
 	staa target
@@ -9,6 +12,7 @@
 	rts
 
 ; LDAB: the operand is discarded when allocating B.
+Test2:
 	ldab #52
 	stab target
 	ldab source
@@ -19,6 +23,7 @@
 	rts
 
 ; LDAA: only the upper four bits are known.
+Test3:
 	anda #15
 	staa target
 	ldaa source
@@ -30,6 +35,7 @@
 	rts
 
 ; LDAB: only the lower four bits are known.
+Test4:
 	orab #15
 	stab target
 	ldab source

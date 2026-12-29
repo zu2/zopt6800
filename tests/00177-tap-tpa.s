@@ -1,3 +1,16 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
+	.export Test7
+	.export Test8
+	.export Test9
+	.export Test10
+	.export Test11
+	.export Test12
+	.export Test13
+	.export Test14
 ; TAP: N=Z=1, V=C=0.
 	ldaa #$cc
 	tap
@@ -10,6 +23,7 @@
 	rts
 
 ; TAP: all six CCR bits.
+Test2:
 	ldaa #$3f
 	tap
 	tpa
@@ -17,6 +31,7 @@
 	jne fail
 	rts
 
+Test3:
 	ldaa #$c0
 	tap
 	tpa
@@ -25,6 +40,7 @@
 	rts
 
 ; H/I: bit 5/4.
+Test4:
 	ldaa #$0f
 	adda #1
 	cli
@@ -33,6 +49,7 @@
 	jne fail
 	rts
 
+Test5:
 	ldaa #0
 	adda #0
 	sei
@@ -42,6 +59,7 @@
 	rts
 
 ; TAP with known bits.
+Test6:
 	anda #$fc
 	oraa #$08
 	tap
@@ -52,6 +70,7 @@
 	rts
 
 ; TPA with known bits.
+Test7:
 	clc
 	sev
 	cli
@@ -65,6 +84,7 @@
 	rts
 
 ; TPA always sets bits 7 and 6.
+Test8:
 	tpa
 	bita #$80
 	jeq fail
@@ -73,6 +93,7 @@
 	rts
 
 ; TPA does not change CCR.
+Test9:
 	ldaa #$35
 	tap
 	tpa
@@ -88,6 +109,7 @@
 	jne fail
 	rts
 
+Test10:
 	ldaa #$0a
 	tap
 	tpa
@@ -98,6 +120,7 @@
 	rts
 
 ; TAP replaces old N/Z relations.
+Test11:
 	clrb
 	ldaa #$08
 	tap
@@ -107,6 +130,7 @@
 	jne fail
 	rts
 
+Test12:
 	ldaa #$08
 	ldab value
 	tap
@@ -115,6 +139,7 @@
 	rts
 
 ; TPA must not attach N/Z to A.
+Test13:
 	ldab value
 	tpa
 	bmi L1
@@ -124,6 +149,7 @@ L1:	tstb
 	rts
 
 ; Unknown CCR bits remain unknown.
+Test14:
 	ldaa value
 	tap
 	jcs unknown

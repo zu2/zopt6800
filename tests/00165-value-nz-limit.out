@@ -9,8 +9,6 @@
 	jne	unknown
 	rts
 
-	staa	error
-	rts
 unknown:
 	stab	result
 	rts

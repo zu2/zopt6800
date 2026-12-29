@@ -1,3 +1,4 @@
+	.export Test2
 ; More distinct values than MAX_VALUES.
 	ldab #42
 	ldx #$1234
@@ -30,6 +31,7 @@
 	rts
 
 ; Nine memory classes at a join, plus four register values.
+Test2:
 	ldab #18
 	ldx #$5678
 	tsta

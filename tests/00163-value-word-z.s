@@ -1,3 +1,9 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
+	.export Test7
 ; Z tests both bytes of X, not just its high byte.
 	ldx ptr
 	bne L1
@@ -8,6 +14,7 @@
 L1:	rts
 
 ; N tests the high byte alone.
+Test2:
 	ldx ptr
 	bpl L2
 	ldaa ptr
@@ -17,6 +24,7 @@ L1:	rts
 L2:	rts
 
 ; The low byte is known zero.
+Test3:
 	clrb
 	stab ptr+1
 	ldx ptr
@@ -27,6 +35,7 @@ L2:	rts
 L3:	rts
 
 ; The high byte is known zero.
+Test4:
 	clra
 	staa ptr
 	ldx ptr
@@ -37,6 +46,7 @@ L3:	rts
 L4:	rts
 
 ; XH and XL hold the same unknown byte.
+Test5:
 	staa ptr
 	staa ptr+1
 	ldx ptr
@@ -47,6 +57,7 @@ L4:	rts
 L5:	rts
 
 ; With XH=0, the Z relation survives replacement of X.
+Test6:
 	clrb
 	stab ptr
 	ldx ptr
@@ -57,6 +68,7 @@ L5:	rts
 L6:	rts
 
 ; A TST of one byte must not establish the word Z relation.
+Test7:
 	ldx ptr
 	tst ptr
 	bne L7

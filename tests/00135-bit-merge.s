@@ -1,3 +1,6 @@
+	.export Test2
+	.export Test3
+	.export Test4
 ; A=4 or A=5.
 	tstb
 	beq L1
@@ -14,6 +17,7 @@ L2:	ldab other
 	rts
 
 ; Both paths retain A=B and a clear sign bit.
+Test2:
 	tsta
 	bmi L3
 	anda #127
@@ -28,6 +32,7 @@ L4:	cba
 	rts
 
 ; One path changes B.
+Test3:
 	anda #127
 	tab
 	bita #1
@@ -38,6 +43,7 @@ L5:	cba
 	rts
 
 ; Back edge loses a known bit.
+Test4:
 	clra
 L6:	bita #1
 	bne L7

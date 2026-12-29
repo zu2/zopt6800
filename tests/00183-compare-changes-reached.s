@@ -1,3 +1,5 @@
+	.export Test2
+	.export Test3
 ; Preserve N/V across STAA and exclude a contradictory path.
 	cmpa #64
 	bne L1
@@ -12,6 +14,7 @@ L4:	stab result
 L2:	rts
 
 ; CLRB changes Z on the non-equal path.
+Test2:
 	cmpa #64
 	beq L5
 	clrb
@@ -20,6 +23,7 @@ L5:	bne L6
 L6:	rts
 
 ; CPX: N/V refer to XH, not XL.
+Test3:
 	cpx #$4000
 	bne L7
 	stx saved

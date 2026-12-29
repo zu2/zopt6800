@@ -1,3 +1,4 @@
+	.export Test2
 	ldab #<symbol
 	adda #1+0
 	psha
@@ -28,6 +29,7 @@
 	staa h
 	rts
 
+Test2:
 	subb #<2+-1
 	cmpa #0
 	rts

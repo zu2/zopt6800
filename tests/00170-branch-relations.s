@@ -1,3 +1,8 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
 ; N == V survives INS.
 	bge L1
 	rts
@@ -6,6 +11,7 @@ L1:	ins
 	rts
 
 ; C || Z, !C -> Z.
+Test2:
 	bls L2
 	rts
 L2:	ins
@@ -15,6 +21,7 @@ L2:	ins
 L3:	rts
 
 ; N != V, N -> !V.
+Test3:
 	blt L4
 	rts
 L4:	ins
@@ -24,6 +31,7 @@ L4:	ins
 L5:	rts
 
 ; (N != V) || Z, !Z -> N != V.
+Test4:
 	ble L6
 	rts
 L6:	ins
@@ -33,6 +41,7 @@ L6:	ins
 L7:	rts
 
 ; N == V, (N != V) || Z -> Z -> C || Z.
+Test5:
 	bge L8
 	rts
 L8:	ins
@@ -42,6 +51,7 @@ L8:	ins
 L9:	rts
 
 ; BGT -> BGE and BNE.
+Test6:
 	jgt L10
 	rts
 L10:	ins

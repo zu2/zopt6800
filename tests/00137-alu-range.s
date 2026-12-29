@@ -1,3 +1,13 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
+	.export Test7
+	.export Test8
+	.export Test9
+	.export Test10
+	.export Test11
 ; A=0..15, A+16=16..31.
 	anda #15
 	adda #16
@@ -13,6 +23,7 @@
 	rts
 
 ; A+1=1..16: nonzero without a known set bit.
+Test2:
 	anda #15
 	adda #1
 	jeq fail
@@ -22,6 +33,7 @@
 	rts
 
 ; Even A + 1 is odd.
+Test3:
 	anda #254
 	adda #1
 	jcs fail
@@ -32,6 +44,7 @@
 	rts
 
 ; A=240..255, A+16=0..15.
+Test4:
 	oraa #240
 	adda #16
 	jcc fail
@@ -41,6 +54,7 @@
 	rts
 
 ; CMP does not change A.
+Test5:
 	anda #15
 	cmpa #16
 	jcc fail
@@ -52,6 +66,7 @@
 	rts
 
 ; 0..15 - 16 = 240..255.
+Test6:
 	andb #15
 	subb #16
 	jcc fail
@@ -64,6 +79,7 @@
 	rts
 
 ; 64..127 + 64 overflows.
+Test7:
 	anda #63
 	oraa #64
 	adda #64
@@ -74,6 +90,7 @@
 	rts
 
 ; 128..143 - 16 overflows.
+Test8:
 	anda #15
 	oraa #128
 	suba #16
@@ -84,6 +101,7 @@
 	rts
 
 ; INC preserves C=1.
+Test9:
 	sec
 	anda #63
 	inca
@@ -94,6 +112,7 @@
 	rts
 
 ; DEC preserves C=0, result 63..126.
+Test10:
 	clc
 	anda #63
 	oraa #64
@@ -105,6 +124,7 @@
 	rts
 
 ; NEG of 1..15.
+Test11:
 	andb #15
 	orab #1
 	negb

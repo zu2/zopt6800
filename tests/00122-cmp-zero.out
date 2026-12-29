@@ -1,23 +1,35 @@
+	.export	Test2
+	.export	Test3
+	.export	Test4
+	.export	Test5
+	.export	Test6
+	.export	Test7
+	.export	Test8
+	.export	Test9
 	tsta
 	tpa
 	rts
 
+Test2:
 	tstb
 	adca	#0
 	rts
 
+Test3:
 	tsta
 	bpl	L1
 	incb
 L1:
 	rts
 
+Test4:
 	tstb
 	bne	L2
 	inca
 L2:
 	rts
 
+Test5:
 	ldaa	buf
 	beq	L3
 	incb
@@ -25,6 +37,7 @@ L3:
 	clra
 	rts
 
+Test6:
 	cmpa	0,x
 	cmpb	#0	;@keep
 	;@opt off
@@ -32,6 +45,7 @@ L3:
 	;@opt on
 	rts
 
+Test7:
 	tab
 	beq	L4
 	inca
@@ -40,6 +54,7 @@ L4:
 	clra
 	rts
 
+Test8:
 	stab	buf
 	beq	L5
 	inca
@@ -48,6 +63,7 @@ L5:
 	clra
 	rts
 
+Test9:
 	ldaa	#1
 	tsta
 	incb

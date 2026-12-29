@@ -1,3 +1,10 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
+	.export Test7
+	.export Test8
 	ldaa #2
 	staa a
 	ldaa #3
@@ -13,6 +20,7 @@
 	ldaa #2
 	rts
 
+Test2:
 	ldab #127
 	stab a
 	ldab #128
@@ -23,6 +31,7 @@
 L1:
 	rts
 
+Test3:
 	clrb
 	stab a
 	ldab #255
@@ -31,6 +40,7 @@ L1:
 	adca #0
 	rts
 
+Test4:
 	ldaa #5
 	staa a
 	jsr func
@@ -40,6 +50,7 @@ L1:
 L2:	ldab #6
 	rts
 
+Test5:
 	ldaa #2
 	staa a
 ;@opt off
@@ -48,6 +59,7 @@ L2:	ldab #6
 	ldab #2
 	rts
 
+Test6:
 	ldaa #10
 	staa a
 	ldab a
@@ -55,6 +67,7 @@ L2:	ldab #6
 	ldab #11
 	rts
 
+Test7:
 	ldab #20
 	stab b
 	ldaa b
@@ -62,6 +75,7 @@ L2:	ldab #6
 	ldaa #19
 	rts
 
+Test8:
 	ldaa #0
 	adda #1
 	ldab #1

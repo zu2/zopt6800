@@ -1,3 +1,6 @@
+	.export Test2
+	.export Test3
+	.export Test4
 ; Different instructions test the same memory byte.
 	tstb
 	bmi L1
@@ -10,6 +13,7 @@ L2:	bne L3
 L3:	rts
 
 ; Only one path tests value.
+Test2:
 	tstb
 	bmi L4
 	tst value
@@ -21,6 +25,7 @@ L5:	bne L6
 L6:	rts
 
 ; Split register and memory equality on one path.
+Test3:
 	ldaa value
 	tstb
 	bmi L7
@@ -34,6 +39,7 @@ L8:	bne L9
 L9:	rts
 
 ; The back edge no longer tests value.
+Test4:
 	tst value
 L10:	bne L11
 	ldaa value

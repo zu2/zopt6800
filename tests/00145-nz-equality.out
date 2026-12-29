@@ -1,3 +1,7 @@
+	.export	Test2
+	.export	Test3
+	.export	Test4
+	.export	Test5
 	; STAB sets N/Z for A too. PULB does not change A or CCR.
 	ldaa	value
 	tab
@@ -11,6 +15,7 @@ L1:
 	rts
 
 	; STAA sets N/Z for B too.
+Test2:
 	tba
 	staa	result
 	pula
@@ -22,6 +27,7 @@ L2:
 	rts
 
 	; C remains unknown, so TSTA must stay.
+Test3:
 	tab
 	stab	result
 	pulb
@@ -32,6 +38,7 @@ L3:
 	rts
 
 	; A changes, so its old N/Z no longer apply.
+Test4:
 	tab
 	stab	result
 	pula
@@ -42,6 +49,7 @@ L4:
 	rts
 
 	; Z=1 records B=0 even after changing A.
+Test5:
 	tba
 	staa	result
 	pula

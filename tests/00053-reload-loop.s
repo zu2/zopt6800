@@ -1,3 +1,4 @@
+	.export Test2
 	ldab buf
 	bitb #1
 L1:
@@ -6,6 +7,7 @@ L1:
 	bne L1
 	rts
 
+Test2:
 	ldab buf
 L2:
 	ldab buf

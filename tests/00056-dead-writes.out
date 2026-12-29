@@ -1,17 +1,25 @@
+	.export	Test2
+	.export	Test3
+	.export	Test4
+	.export	Test5
+	.export	Test6
 	ldab	value
 	ldaa	#11
 	staa	result
 	rts
 
+Test2:
 	ldab	#3
 	ldaa	#4
 	rts
 
+Test3:
 	clra
 	ldaa	value
 	adcb	#0
 	rts
 
+Test4:
 	ldaa	#1
 	inx
 	bne	L2
@@ -21,6 +29,7 @@ L2:
 	staa	result
 	rts
 
+Test5:
 	inx
 	bne	L3
 	ldab	#2
@@ -29,6 +38,7 @@ L3:
 	ldab	#3
 	rts
 
+Test6:
 	ldaa	#5
 	jsr	func
 	ldaa	#6

@@ -1,3 +1,8 @@
+	.export	Test2
+	.export	Test3
+	.export	Test4
+	.export	Test5
+	.export	Test6
 	; INX changes Z, not N/V.
 	bge	L1
 	rts
@@ -6,6 +11,7 @@ L1:
 	rts
 
 	; CLV changes V.
+Test2:
 	bge	L2
 	rts
 L2:
@@ -14,6 +20,7 @@ L2:
 	rts
 
 	; CLC changes C, not Z.
+Test3:
 	bls	L3
 	rts
 L3:
@@ -22,6 +29,7 @@ L3:
 	rts
 
 	; SEC does not change N/V/Z.
+Test4:
 	bgt	L4
 	rts
 L4:
@@ -29,6 +37,7 @@ L4:
 	rts
 
 	; INX changes Z but BHI already implied C=0.
+Test5:
 	bhi	L5
 	rts
 L5:
@@ -37,6 +46,7 @@ L5:
 	rts
 
 	; BHI after INX implies CMPA's C=0, not CMPA's Z=0.
+Test6:
 	cmpa	#192
 	inx
 	bhi	L6
@@ -45,8 +55,6 @@ L6:
 	bita	#128
 	rts
 
-	staa	error
-	rts
 unknown:
 	stab	result
 	rts

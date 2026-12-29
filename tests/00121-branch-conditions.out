@@ -1,3 +1,15 @@
+	.export	Test2
+	.export	Test3
+	.export	Test4
+	.export	Test5
+	.export	Test6
+	.export	Test7
+	.export	Test8
+	.export	Test9
+	.export	Test10
+	.export	Test11
+	.export	Test12
+	.export	Test13
 	; C = 0: BHI -> BNE
 	tstb
 	bne	L1
@@ -6,6 +18,7 @@ L1:
 	rts
 
 	; C = 0: JLS -> JEQ
+Test2:
 	tstb
 	jeq	L2
 	inca
@@ -13,6 +26,7 @@ L2:
 	rts
 
 	; V = 0: BGE -> BPL
+Test3:
 	clv
 	bpl	L3
 	inca
@@ -20,6 +34,7 @@ L3:
 	rts
 
 	; V = 1: BLT -> BPL
+Test4:
 	sev
 	bpl	L4
 	inca
@@ -27,6 +42,7 @@ L4:
 	rts
 
 	; N = 0: BLT -> BVS
+Test5:
 	lsrb
 	bvs	L5
 	inca
@@ -34,6 +50,7 @@ L5:
 	rts
 
 	; N = 0, V and Z unknown: BLE unchanged
+Test6:
 	lsrb
 	ble	L6
 	inca
@@ -41,11 +58,13 @@ L6:
 	rts
 
 	; C = 0: BCS never taken
+Test7:
 	clc
 	inca
 	rts
 
 	; C = 1: JCS -> JMP
+Test8:
 	sec
 	jmp	L8
 	.ds	128
@@ -53,6 +72,7 @@ L8:
 	rts
 
 	; Z = 1: BLE -> BRA
+Test9:
 	clra
 	bra	L9
 	.byte	0
@@ -60,11 +80,13 @@ L9:
 	rts
 
 	; Z = 1: BGT never taken
+Test10:
 	clrb
 	inca
 	rts
 
 	; Different C on incoming paths
+Test11:
 	tstb
 	beq	L11
 	sec
@@ -75,6 +97,7 @@ L12:
 	rts
 
 	; Preserve locked branches
+Test12:
 	clc
 	;@opt off
 	bcs	L13
@@ -84,6 +107,7 @@ L13:
 	rts
 
 	; V must be cleared even if B is unchanged
+Test13:
 	stab	buf
 	tpa
 	rts

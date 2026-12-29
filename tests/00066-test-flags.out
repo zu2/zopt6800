@@ -1,3 +1,10 @@
+	.export	Test2
+	.export	Test3
+	.export	Test4
+	.export	Test5
+	.export	Test6
+	.export	Test7
+	.export	Test8
 	ldab	buf
 	tsx
 	beq	L1
@@ -6,16 +13,19 @@ L1:
 	clra
 	rts
 
+Test2:
 	anda	#1
 	tsta
 	adcb	#0
 	rts
 
+Test3:
 	ldab	buf
 	tstb
 	adca	#0
 	rts
 
+Test4:
 	inx
 	beq	L2
 	incb
@@ -23,6 +33,7 @@ L2:
 	clra
 	rts
 
+Test5:
 	inx
 	cpx	#0
 	bmi	L3
@@ -31,6 +42,7 @@ L3:
 	clra
 	rts
 
+Test6:
 	beq	L4
 	ldab	a1
 	bra	L5
@@ -43,6 +55,7 @@ L6:
 	clra
 	rts
 
+Test7:
 	beq	L7
 	ldab	a1
 L7:
@@ -53,6 +66,7 @@ L9:
 	clra
 	rts
 
+Test8:
 	tstb
 	beq	L10
 	incb

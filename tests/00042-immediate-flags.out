@@ -1,3 +1,4 @@
+	.export	Test2
 	ldab	#0
 	rolb
 	subb	#1
@@ -20,6 +21,7 @@ L1:
 	addb	#1
 	rts
 
+Test2:
 	ldaa	#0
 	adcb	#1
 	inca

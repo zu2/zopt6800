@@ -1,3 +1,4 @@
+	.export Test2
 	stab 1,x
 	staa 0,x
 	ldab 1,x
@@ -10,6 +11,7 @@
 	ldaa _g+2
 	rts
 
+Test2:
 	stab 1,x
 	staa 1,x
 	ldab 1,x

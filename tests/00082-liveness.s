@@ -1,9 +1,12 @@
+	.export Test2
+	.export L2
 	ldab value
 	clc
 	tstb
 	adca #0
 	rts
 
+Test2:
 	ldab buf
 	sec
 	tstb

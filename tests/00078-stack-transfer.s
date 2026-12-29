@@ -1,3 +1,4 @@
+	.export TestIO
 	tsx
 	ldab 3,x
 	pshb
@@ -51,4 +52,13 @@ L1:
 	pshb
 	ldab 0,x
 	pula
+	rts
+
+	.code
+TestIO:
+	ldab $8000
+	pshb
+	ldab $8001
+	pula
+	tsta
 	rts

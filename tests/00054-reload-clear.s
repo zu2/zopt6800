@@ -1,3 +1,5 @@
+	.export Test2
+	.export Test3
 	ldab #2
 	clra
 	stab 1,x
@@ -27,6 +29,7 @@
 L1:
 	rts
 
+Test2:
 	clra
 	tst 0,x
 	beq L2
@@ -36,6 +39,7 @@ L2:
 	clra
 	rts
 
+Test3:
 	clra
 	ldaa #0
 	clrb

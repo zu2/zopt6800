@@ -1,3 +1,8 @@
+	.export Test2
+	.export Test3
+	.export Test4
+	.export Test5
+	.export Test6
 ; ADC: 1+2+C = 3 or 4.
 	ldaa #1
 	adca #2
@@ -10,6 +15,7 @@
 	rts
 
 ; ADC: 127+0+C = 127 or 128.
+Test2:
 	ldab #127
 	adcb #0
 	jcs fail
@@ -19,6 +25,7 @@
 	rts
 
 ; SBC: 5-2-C = 3 or 2.
+Test3:
 	ldab #5
 	sbcb #2
 	jmi fail
@@ -30,6 +37,7 @@
 	rts
 
 ; SBC: A-A-C = 0 or 255.
+Test4:
 	ldaa value
 	sbca value
 	jvs fail
@@ -38,6 +46,7 @@
 	rts
 
 ; ROR: 3 -> 1 or 129, C=1.
+Test5:
 	ldaa #3
 	rora
 	jcc fail
@@ -47,6 +56,7 @@
 	rts
 
 ; ROL: 128 -> 0 or 1, C=V=1, N=0.
+Test6:
 	ldab #128
 	rolb
 	jcc fail
