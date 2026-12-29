@@ -39,8 +39,7 @@ Test3:
 
 	; SUB/EOR: equal operands.
 Test4:
-	ldab	value
-	subb	value
+	clrb
 	rts
 
 Test5:
@@ -51,9 +50,7 @@ Test5:
 
 	; SBC: C=0 and C=1.
 Test6:
-	ldaa	value
-	clc
-	sbca	value
+	clra
 	rts
 
 Test7:
@@ -84,8 +81,7 @@ Test10:
 Test11:
 	clrb
 	stab	zero
-	ldaa	value
-	anda	zero
+	clra
 	rts
 
 	; OR: either operand is 255.
@@ -96,8 +92,7 @@ Test12:
 Test13:
 	ldaa	#255
 	staa	ones
-	ldab	value
-	orab	ones
+	tab
 	rts
 
 	; CPX: equal symbolic word, C unchanged.

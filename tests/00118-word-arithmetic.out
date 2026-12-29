@@ -1,9 +1,7 @@
 	clra
 	ldab	#255
-	addb	#1
-	adca	#0
-	subb	#1
-	sbca	#0
+	comb
+	comb
 	addb	#<foo
 	adca	#>foo
 	subb	#<foo+256

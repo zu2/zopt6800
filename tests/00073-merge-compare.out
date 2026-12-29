@@ -23,7 +23,7 @@ Test2:
 	jne	fork
 	cmpa	#3
 	bne	external
-	suba	#3
+	clra
 	suba	#5
 	psha
 	pshb

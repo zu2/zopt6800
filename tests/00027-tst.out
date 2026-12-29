@@ -23,7 +23,7 @@ Loop:
 	ldab	value
 Again:
 	bne	Again
-	eorb	#1
+	incb
 	jmp	L4
 	.byte	0
 L4:

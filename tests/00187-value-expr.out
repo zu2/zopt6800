@@ -52,8 +52,7 @@ Test3:
 	bpl	L3
 	rts
 L3:
-	ldaa	ptr+2
-	suba	ptr
+	clra
 	rts
 
 	; EOR: equal SP low bytes.

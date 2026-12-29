@@ -26,7 +26,7 @@
 	; CMPB: 0 - 1 = 255, N=1, C=1.
 Test2:
 	clrb
-	subb	#1
+	comb
 	rts
 
 	; CBA/SBA: A=5, B=5.
@@ -39,9 +39,7 @@ Test3:
 
 	; BIT/AND: A unchanged by BIT, C unchanged by both.
 Test4:
-	ldaa	#128
-	anda	#1
-	tsta
+	clra
 	rts
 
 Test5:
@@ -53,7 +51,7 @@ Test5:
 Test6:
 	ldaa	#127
 	ldab	#255
-	addb	#1
+	comb
 	adca	#0
 	rts
 
@@ -61,7 +59,7 @@ Test6:
 Test7:
 	ldaa	#128
 	clrb
-	subb	#1
+	comb
 	sbca	#0
 	rts
 
@@ -70,7 +68,7 @@ Test8:
 	clc
 	ldab	#127
 	adcb	#1
-	sbcb	#1
+	decb
 	rts
 
 	; C unknown: ADC/SBC/rotate results unknown.
@@ -127,8 +125,7 @@ Test16:
 	ldaa	#3
 	ldab	#5
 	aba
-	oraa	#128
-	eora	#136
+	clra
 	rts
 
 	; CPX: same high byte, unequal low bytes.

@@ -23,7 +23,7 @@
 Test2:
 	ldab	#127
 	stab	a
-	ldab	#128
+	incb
 	tba
 	staa	b
 	ldaa	#127

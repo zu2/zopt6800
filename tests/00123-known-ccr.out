@@ -165,15 +165,14 @@ Test22:
 Test23:
 	ldaa	#127
 	ldab	#255
-	addb	#1
+	comb
 	adca	#0
 	staa	buf
 	rts
 
 Test24:
-	ldaa	#1
 	clrb
-	subb	#1
-	sbca	#0
+	comb
+	clra
 	stab	buf
 	rts

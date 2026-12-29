@@ -55,7 +55,7 @@ Test7:
 	ldaa	#1
 	tap
 	clrb
-	subb	#1
+	comb
 	rts
 
 	; Both successors must overwrite C.

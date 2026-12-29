@@ -128,7 +128,8 @@ struct Line {
 
   // Forward register analysis
   bool entry;    // Control can enter with unknown register values
-  Registers before;
+  const Registers *before;
+  Registers after;
   int changes;   // Registers, flags and memory that may change
 
   // Backward liveness analysis
@@ -137,6 +138,7 @@ struct Line {
   // Instruction replacement
   int dirty;  // Registers and flags that may differ on entry
   Opcode replacement;
+  int replacement_changes;
 
   // Calling convention checks
   const Call *call;  // Convention of an exported label
@@ -1506,7 +1508,7 @@ static bool parse_location(const Line *line, WordExpr *addr)
   if (!parse_address(line, addr)) {
     return false;
   }
-  WordExpr resolved = resolve_address(*addr, &line->before);
+  WordExpr resolved = resolve_address(*addr, line->before);
   // Leave numeric absolute addresses alone.
   return resolved.base == BASE_X || resolved.base == BASE_SYMBOL;
 }
@@ -1674,7 +1676,7 @@ static bool store_memory(Registers *regs, const Line *line, Operand value)
   unsigned n = 0;
   for (unsigned i = 0; i < regs->nmemory; i++) {
     Memory m = regs->memory[i];
-    if (!may_overlap(store, (MemoryRange){m.addr, 1}, &line->before)) {
+    if (!may_overlap(store, (MemoryRange){m.addr, 1}, line->before)) {
       regs->memory[n++] = m;
     }
   }
@@ -1704,12 +1706,12 @@ static void record_word_arithmetic(Registers *regs, const Line *line)
   }
 
   // A:B before ADDB/ADCA or SUBB/SBCA.
-  const Registers *before = &prev->before;
+  const Registers *before = prev->before;
   WordExpr lhs, rhs;
   if (!get_word_expr(value_of(before, A), value_of(before, B), &lhs)) {
     return;
   }
-  Registers old = *before, current = line->before;
+  Registers old = *before, current = *line->before;
   Value low = old.values[byte_value(&old, prev)];
   Value high = current.values[byte_value(&current, line)];
   if (!get_word_expr(&high, &low, &rhs)) {
@@ -2127,7 +2129,7 @@ static void compact_values(Registers *regs);
 
 static void execute(Registers *regs, Line *line)
 {
-  const Registers *before = &line->before;
+  const Registers *before = line->before;
   const Instruction *ins = &instructions[line->op];
   int changes = ins->write_mask;
   if (!changes || ((line->op == OP_TSX || line->op == OP_TXS)
@@ -2398,7 +2400,7 @@ static bool merge_registers(Line *label, const Registers *src)
   if (!src->conditions) {
     return false;
   }
-  Registers *regs = &label->before;
+  Registers *regs = &label->after;
   if (!regs->conditions) {
     *regs = is_register_barrier(label) ? initial_registers : *src;
     return true;
@@ -2640,63 +2642,64 @@ static void execute_call(Registers *regs, const Call *call)
   compact_values(regs);
 }
 
+static const Registers unreachable_registers = {0};
+
 static bool analyze_lines(Line *head)
 {
-  Registers regs = {0};
+  const Registers *regs = &unreachable_registers;
   bool changed = false;
 
   for (Line *line = head; line; line = line->next) {
     if (line->op == OP_LABEL) {
-      changed |= merge_registers(line, &regs);
-      regs = line->before;
+      changed |= merge_registers(line, regs);
+      regs = &line->after;
       continue;
     }
 
     if (line->entry) {
-      regs = initial_registers;
+      regs = &initial_registers;
     }
     Flow flow = instructions[line->op].flow;
     if (is_register_barrier(line)) {
-      regs = initial_registers;
-      if (flow == JUMP || flow == RETURN) {
-        regs.conditions = 0;
-      }
+      regs = flow == JUMP || flow == RETURN ? &unreachable_registers : &initial_registers;
       continue;
     }
-    if (!regs.conditions) {
+    if (!regs->conditions) {
       continue;
     }
 
     line->before = regs;
+    line->after = *regs;
     switch (flow) {
     case NORMAL:
-      execute(&regs, line);
+      execute(&line->after, line);
       break;
     case CALL:
-      execute_call(&regs, call_for_line(line));
+      execute_call(&line->after, call_for_line(line));
       break;
     case INTERRUPT:
-      regs = initial_registers;
+      line->after = initial_registers;
       break;
     case JUMP:
     case RETURN:
       if (line->target) {
-        changed |= merge_registers(line->target, &regs);
+        changed |= merge_registers(line->target, regs);
       }
-      regs.conditions = 0;
+      line->after.conditions = 0;
       break;
     case BXX:
     case JXX:
       if (line->target) {
-        Registers target = regs;
+        Registers target = *regs;
         record_branch(&target, instructions[line->op].condition);
         changed |= merge_registers(line->target, &target);
       }
-      record_branch(&regs, ~instructions[line->op].condition);
+      record_branch(&line->after, ~instructions[line->op].condition);
       break;
     case DIRECTIVE:
       break;
     }
+    regs = &line->after;
   }
   return changed;
 }
@@ -2705,10 +2708,11 @@ static void analyze_registers(Line *head)
 {
   mark_entries(head);
   for (Line *line = head; line; line = line->next) {
-    line->before = initial_registers;
+    line->after = initial_registers;
+    line->before = &line->after;
     line->changes = ALL | MEM;
     if (!line->entry) {
-      line->before.conditions = 0;
+      line->after.conditions = 0;
     }
   }
 
@@ -2822,7 +2826,7 @@ static Saved saved_before(const Line *line, Saved saved)
     if (!parse_memory_range(line, &store)) {
       return unknown_saved;
     }
-    if (!may_overlap(store, saved.memory, &line->before)) {
+    if (!may_overlap(store, saved.memory, line->before)) {
       return saved;
     }
     if (store.size == saved.memory.size && same_word_expr(store.addr, saved.memory.addr)
@@ -3145,7 +3149,7 @@ static bool simplify_known_branches(Program *prog)
     if (is_register_barrier(line) || line->op == OP_LABEL || line->op == OP_NONE) {
       continue;
     }
-    if (!line->before.conditions) {
+    if (!line->before->conditions) {
       remove_instruction(prog, line);
       changed = true;
       continue;
@@ -3154,7 +3158,7 @@ static bool simplify_known_branches(Program *prog)
       continue;
     }
 
-    Opcode op = simplify_branch(line->op, line->before.conditions);
+    Opcode op = simplify_branch(line->op, line->before->conditions);
     if (op == line->op) {
       continue;
     }
@@ -3219,7 +3223,7 @@ static bool overwritten_store(const Line *line)
   MemoryRange store;
   if (!parse_memory_range(line, &store)) return false;
 
-  const Registers *regs = &line->before;
+  const Registers *regs = line->before;
   int remaining = (1 << store.size) - 1;
   for (const Line *p = line->next; p; p = p->next) {
     const Instruction *ins = &instructions[p->op];
@@ -3248,37 +3252,56 @@ static bool overwritten_store(const Line *line)
   return false;
 }
 
-static bool is_redundant_instruction(const Line *line)
+static bool optimizable_instruction(const Line *line)
 {
   const Instruction *ins = &instructions[line->op];
-
-  if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
-    return false;
-  }
-  if (ins->flow != NORMAL || !ins->write_mask || (ins->write_mask & I)) {
-    return false;
-  }
-  if (line->changes & (S | line->live)) {
-    return false;
-  }
-
   WordExpr addr;
-  return line->mode == INHERENT
-      || line->mode == IMMEDIATE
-      || parse_location(line, &addr);
+  return !is_register_barrier(line) && !strpbrk(line->operand, ".*")
+      && ins->flow == NORMAL && ins->write_mask && !(ins->write_mask & I)
+      && (line->mode == INHERENT || line->mode == IMMEDIATE || parse_location(line, &addr));
 }
 
-// Replacements must produce equal results for common writes.
+// ADDB #1 -> INCB
+static Opcode shorter_alu(const Line *line)
+{
+  static const struct {
+    Opcode op;
+    int value;
+    Opcode replacement;
+  } rules[] = {
+    {OP_CMPA,   0, OP_TSTA},
+    {OP_CMPB,   0, OP_TSTB},
+    {OP_ADDA,   1, OP_INCA},
+    {OP_ADDB,   1, OP_INCB},
+    {OP_SUBA,   1, OP_DECA},
+    {OP_SUBB,   1, OP_DECB},
+    {OP_ADDA, 255, OP_DECA},
+    {OP_ADDB, 255, OP_DECB},
+    {OP_SUBA, 255, OP_INCA},
+    {OP_SUBB, 255, OP_INCB},
+    {OP_EORA, 255, OP_COMA},
+    {OP_EORB, 255, OP_COMB},
+  };
+
+  for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
+    if (rules[i].op != line->op) {
+      continue;
+    }
+    Registers regs = *line->before;
+    if (rules[i].value == number_of(regs.values[byte_value(&regs, line)].bits)) {
+      return rules[i].replacement;
+    }
+  }
+  return INVALID_OPCODE;
+}
+
 static int replacement_changes(const Line *line, Opcode op)
 {
-  const Instruction *from = &instructions[line->op];
-  const Instruction *to = &instructions[op];
-  Bits cc = ccr_bits(line->before.conditions);
-
-  int changes = from->write_mask & ~to->write_mask & line->changes;
-  changes |= to->write_mask & ~from->write_mask
-           & ~((to->clear & cc.clear) | (to->set & cc.set));
-  return changes;
+  Registers regs = *line->before;
+  Line replacement = {.op = op, .mode = INHERENT, .operand = "", .before = line->before};
+  execute(&regs, &replacement);
+  Bits same = ccr_bits(line->after.conditions | regs.conditions);
+  return (line->changes | replacement.changes) & ~(same.clear | same.set);
 }
 
 // Track changes caused by replacements until overwritten.
@@ -3355,7 +3378,7 @@ static bool apply_replacements(Program *prog)
   // Assume all candidates are replaced.
   for (Line *line = first; line; line = line->next) {
     if (line->replacement != INVALID_OPCODE) {
-      mark_dirty(line->next, replacement_changes(line, line->replacement));
+      mark_dirty(line->next, line->replacement_changes);
     }
   }
 
@@ -3388,7 +3411,9 @@ static bool remove_redundant_instructions(Program *prog)
         line->live |= MEM;
       }
     }
-    line->replacement = is_redundant_instruction(line) ? OP_NONE : INVALID_OPCODE;
+    line->replacement = optimizable_instruction(line) && !(line->changes & (S | line->live))
+        ? OP_NONE : INVALID_OPCODE;
+    line->replacement_changes = line->changes;
     if (line->replacement == OP_NONE && !(line->changes & ~CCR)) {
       prefer_unchanged = true;
     }
@@ -3414,7 +3439,7 @@ static bool can_move_tsx(const Line *label)
     if (p->target != label) {
       continue;
     }
-    if (!x_is_sp_plus_1(&p->before)) {
+    if (!x_is_sp_plus_1(p->before)) {
       return false;
     }
     // Moving TSX adds one byte to the forward displacement.
@@ -3426,7 +3451,7 @@ static bool can_move_tsx(const Line *label)
 
   // Backward branches
   for (const Line *p = label->next; p; p = p->next) {
-    if (p->target == label && !x_is_sp_plus_1(&p->before)) {
+    if (p->target == label && !x_is_sp_plus_1(p->before)) {
       return false;
     }
   }
@@ -3436,7 +3461,7 @@ static bool can_move_tsx(const Line *label)
 static Line *find_movable_tsx(Line *head)
 {
   for (Line *label = head; label; label = label->next) {
-    if (label->op != OP_LABEL || label->entry || !label->before.conditions || is_register_barrier(label)) {
+    if (label->op != OP_LABEL || label->entry || !label->before->conditions || is_register_barrier(label)) {
       continue;
     }
     if (is_register_barrier(label->prev)) {
@@ -3447,7 +3472,7 @@ static Line *find_movable_tsx(Line *head)
       continue;
     }
     Line *tsx = label->next;
-    if (!tsx || tsx->op != OP_TSX || is_register_barrier(tsx) || x_is_sp_plus_1(&tsx->before)) {
+    if (!tsx || tsx->op != OP_TSX || is_register_barrier(tsx) || x_is_sp_plus_1(tsx->before)) {
       continue;
     }
 
@@ -3504,7 +3529,7 @@ static bool remove_tsx(Program *prog)
   for (Line *tsx = prog->head; tsx; tsx = tsx->next) {
     int offset;
     if (tsx->op != OP_TSX || is_register_barrier(tsx)
-        || !get_x_sp_offset(&tsx->before, &offset) || offset == 1) {
+        || !get_x_sp_offset(tsx->before, &offset) || offset == 1) {
       continue;
     }
     int delta = 1 - offset;
@@ -3560,7 +3585,7 @@ static bool remove_stack_transfer(Program *prog)
       continue;
     }
     // With X = SP + 1 before the push, the saved byte is at X - 1.
-    if (load->mode == INDEXED && !x_is_sp_plus_1(&push->before)) {
+    if (load->mode == INDEXED && !x_is_sp_plus_1(push->before)) {
       continue;
     }
 
@@ -3580,7 +3605,7 @@ static bool remove_stack_transfer(Program *prog)
 // STAB foo / ... / LDAB foo / STAB bar -> STAB foo / STAB bar / ...
 static Line *find_transfer_source(Line *load, MemoryRange src, MemoryRange dst)
 {
-  const Registers *regs = &load->before;
+  const Registers *regs = load->before;
   WordExpr from = resolve_address(src.addr, regs);
 
   for (Line *p = load->prev; p; p = p->prev) {
@@ -3624,7 +3649,7 @@ static bool move_transfer(Program *prog)
     }
     MemoryRange from, to;
     if (!parse_memory_range(load, &from) || !parse_memory_range(store, &to)
-        || may_overlap(from, to, &load->before)) {
+        || may_overlap(from, to, load->before)) {
       continue;
     }
     Line *src = find_transfer_source(load, from, to);
@@ -3652,129 +3677,53 @@ static bool move_transfer(Program *prog)
 
 // Instruction shortening
 
-// ANDB #0 -> LDAB #0
-// CMPB #0 -> TSTB
-static void simplify_immediate_zero(Program *prog)
-{
-  for (Line *line = prog->head; line; line = line->next) {
-    if (is_register_barrier(line)) {
-      continue;
-    }
-    ByteExpr imm;
-    if (!parse_imm8(line, &imm) || imm.word.base != BASE_NONE || imm.word.value) {
-      continue;
-    }
-
-    switch (line->op) {
-    case OP_ANDA:
-      line->op = OP_LDAA;
-      break;
-    case OP_ANDB:
-      line->op = OP_LDAB;
-      break;
-    case OP_CMPA:
-    case OP_CMPB:
-      line->op = line->op == OP_CMPA ? OP_TSTA : OP_TSTB;
-      line->mode = INHERENT;
-      line->operand = "";
-      break;
-    default:
-      break;
-    }
-  }
-}
-
-// LDAB #0 -> CLRB if C is unchanged or dead
-// LDAB foo -> TAB if A == [foo]
-static Opcode shorter_load(const Line *line, const Registers *regs, ValueId id)
-{
-  bool to_a = line->op == OP_LDAA;
-  int new_value = number_of(regs->values[id].bits);
-  if (new_value == 0) {
-    Opcode op = to_a ? OP_CLRA : OP_CLRB;
-    if (!(replacement_changes(line, op) & line->live)) {
-      return op;
-    }
-  }
-
-  if (same_byte(regs, id, reg_value(regs, to_a ? B : A))) {
-    return to_a ? OP_TBA : OP_TAB;
-  }
-
-  int old_value = number_of(value_of(&line->before, to_a ? A : B)->bits);
-  if (new_value < 0 || old_value < 0) {
-    return INVALID_OPCODE;
-  }
-  // INC from 127 and DEC from 128 set V. A load clears V.
-  if (old_value != 127 && (uint8_t)(old_value + 1) == new_value) {
-    return to_a ? OP_INCA : OP_INCB;
-  }
-  if (old_value != 128 && (uint8_t)(old_value - 1) == new_value) {
-    return to_a ? OP_DECA : OP_DECB;
-  }
-  return INVALID_OPCODE;
-}
-
-// ADDB #1 -> INCB
-static Opcode shorter_alu(const Line *line, int value)
-{
-  static const struct {
-    Opcode op;
-    int value;
-    Opcode replacement;
-  } rules[] = {
-    {OP_ADDA,   1, OP_INCA},
-    {OP_ADDB,   1, OP_INCB},
-    {OP_SUBA,   1, OP_DECA},
-    {OP_SUBB,   1, OP_DECB},
-    {OP_ADDA, 255, OP_DECA},
-    {OP_ADDB, 255, OP_DECB},
-    {OP_SUBA, 255, OP_INCA},
-    {OP_SUBB, 255, OP_INCB},
-    {OP_EORA, 255, OP_COMA},
-    {OP_EORB, 255, OP_COMB},
-  };
-
-  for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
-    if (rules[i].op == line->op && rules[i].value == value) {
-      return rules[i].replacement;
-    }
-  }
-  return INVALID_OPCODE;
-}
-
 static bool shorten_instructions(Program *prog)
 {
   for (Line *line = prog->head; line; line = line->next) {
     line->replacement = INVALID_OPCODE;
-    if (is_register_barrier(line) || strpbrk(line->operand, ".*")) {
+    const Instruction *ins = &instructions[line->op];
+    if (!line->before->conditions || !optimizable_instruction(line) || ins->size[line->mode] <= 1
+        || (ins->write_mask & ~(A | B | CCR))) {
       continue;
     }
-
-    Opcode op;
-    Registers regs = line->before;
-    ValueId src;
-    switch (line->op) {
-    case OP_LDAA:
-    case OP_LDAB:
-      src = byte_value(&regs, line);
-      op = shorter_load(line, &regs, src);
-      break;
-    case OP_ADDA:
-    case OP_ADDB:
-    case OP_SUBA:
-    case OP_SUBB:
-    case OP_EORA:
-    case OP_EORB:
-      src = byte_value(&regs, line);
-      op = shorter_alu(line, number_of(regs.values[src].bits));
-      break;
-    default:
+    Opcode op = shorter_alu(line);
+    if (op != INVALID_OPCODE) {
+      int changes = replacement_changes(line, op)
+          & ~(ins->write_mask & instructions[op].write_mask);
+      if (!(changes & line->live)) {
+        line->replacement = op;
+        line->replacement_changes = changes;
+        continue;
+      }
+    }
+    if (!(ins->write_mask & (A | B))) {
       continue;
     }
-
-    if (op != INVALID_OPCODE && !(replacement_changes(line, op) & line->live)) {
-      line->replacement = op;
+    const Registers *regs = &line->after;
+    bool to_a = ins->write_mask & A;
+    int dst = to_a ? A : B;
+    int value = number_of(value_of(regs, dst)->bits);
+    int prev = number_of(value_of(line->before, dst)->bits);
+    Opcode ops[] = {
+      value == 0 ? (to_a ? OP_CLRA : OP_CLRB) : INVALID_OPCODE,
+      same_byte(regs, reg_value(regs, dst), reg_value(regs, to_a ? B : A))
+          ? (to_a ? OP_TBA : OP_TAB) : INVALID_OPCODE,
+      value >= 0 && prev >= 0 && (uint8_t)(prev + 1) == value
+          ? (to_a ? OP_INCA : OP_INCB) : INVALID_OPCODE,
+      value >= 0 && prev >= 0 && (uint8_t)(prev - 1) == value
+          ? (to_a ? OP_DECA : OP_DECB) : INVALID_OPCODE,
+      value >= 0 && prev >= 0 && (prev ^ 255) == value
+          ? (to_a ? OP_COMA : OP_COMB) : INVALID_OPCODE,
+    };
+    for (size_t i = 0; i < sizeof(ops) / sizeof(*ops); i++) {
+      if (ops[i] != INVALID_OPCODE) {
+        int changes = replacement_changes(line, ops[i]) & ~(A | B | N | Z);
+        if (!(changes & line->live)) {
+          line->replacement = ops[i];
+          line->replacement_changes = changes;
+          break;
+        }
+      }
     }
   }
   return apply_replacements(prog);
@@ -3788,7 +3737,6 @@ static void optimize(Program *prog)
   if (default_call) {
     live_at_return = S | default_call->out | default_call->keeps;
   }
-  simplify_immediate_zero(prog);
 
   // Repeat analysis after each transformation.
   for (;;) {
@@ -3846,7 +3794,7 @@ static void optimize(Program *prog)
 static void dump_register_state(const Line *line)
 {
   for (; line; line = line->next) {
-    const Registers *regs = &line->before;
+    const Registers *regs = line->before;
     printf("%d|%s|%s", line->lineno, instructions[line->op].name, line->operand);
     const Value *list[] = {
       value_of(regs, A), value_of(regs, B),

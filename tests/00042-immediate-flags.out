@@ -22,10 +22,10 @@ L1:
 	rts
 
 Test2:
-	ldaa	#0
+	anda	#0
 	adcb	#1
 	inca
-	ldab	#<256
+	andb	#<256
 	adca	#1
 	anda	#1
 	andb	#0	;@test

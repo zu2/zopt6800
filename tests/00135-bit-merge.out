@@ -46,7 +46,7 @@ Test4:
 L6:
 	bita	#1
 	bne	L7
-	oraa	#1
+	inca
 	bra	L6
 L7:
 	staa	result
