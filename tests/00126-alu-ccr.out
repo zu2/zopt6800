@@ -71,7 +71,6 @@
 
 	; NEG/COM/LSR/ASR/ASL.
 	ldab	#128
-	negb
 	comb
 	lsrb
 	aslb

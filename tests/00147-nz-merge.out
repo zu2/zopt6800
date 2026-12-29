@@ -58,6 +58,7 @@ L10:
 L11:
 	clc
 	jsr	read_c
+	tsta
 	beq	L12
 	stab	result
 L12:

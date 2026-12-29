@@ -32,6 +32,7 @@ L3:
 	stab	ptr
 	ldaa	ptr+1
 	ldx	ptr
+	tsta
 	beq	L4
 	staa	result
 L4:
@@ -43,6 +44,7 @@ L4:
 	stab	ptr+1
 	ldaa	ptr
 	ldx	ptr
+	tsta
 	beq	L5
 	staa	result
 L5:
@@ -54,6 +56,7 @@ L5:
 	ldx	ptr
 	clc
 	jsr	read_c
+	tsta
 	beq	L6
 	staa	result
 L6:
@@ -66,6 +69,7 @@ L6:
 	ldx	ptr
 	stx	saved
 	tsx
+	tsta
 	beq	L7
 	staa	result
 L7:
@@ -78,6 +82,7 @@ L7:
 	ldaa	ptr
 	staa	first
 	pula
+	cpx	#0
 	beq	L8
 	staa	result
 L8:

@@ -8,7 +8,6 @@
 
 	clrb
 	pshb
-	adca	#0
 
 	psha
 	adcb	#0

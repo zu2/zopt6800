@@ -20,6 +20,7 @@ L1:
 	clra
 	staa	ptr+1
 	ldx	ptr
+	tst	ptr
 	bne	L4
 	stx	result
 L4:

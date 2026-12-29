@@ -12,8 +12,6 @@
 	staa	buf
 	pula
 	inc	buf
-	tst	buf
-	jeq	unknown
 	asl	buf
 	ldab	buf
 	bitb	#193
@@ -38,7 +36,4 @@
 	rts
 
 	staa	error
-	rts
-unknown:
-	stab	result
 	rts

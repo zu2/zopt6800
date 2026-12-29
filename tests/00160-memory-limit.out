@@ -16,7 +16,6 @@
 	inca
 	staa	buf+6
 	tst	buf
-	jeq	unknown
 	rts
 
 	; Nine memory classes at a join, plus four register values.

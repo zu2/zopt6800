@@ -13,11 +13,8 @@ L2:
 	lsra
 	psha
 	stab	value
-	tstb
-	bne	L3
-	rolb
-L3:
 	tba
+	tsta
 	jsr	func
 	ldab	value
 	tstb

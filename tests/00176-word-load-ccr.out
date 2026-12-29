@@ -31,7 +31,6 @@
 	ldx	ptr
 	jeq	unknown
 	lds	ptr
-	jeq	unknown
 	rts
 
 	; XL bit 0 = 1, XH unknown.

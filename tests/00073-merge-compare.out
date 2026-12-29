@@ -21,7 +21,6 @@ dead:
 	bne	external
 	suba	#3
 	suba	#5
-	andb	#6
 	psha
 	pshb
 	bra	dead

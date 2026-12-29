@@ -13,7 +13,6 @@
 
 	ldaa	#$c0
 	tap
-	tpa
 	cmpa	#$c0
 	rts
 

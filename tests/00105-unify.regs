@@ -15,7 +15,7 @@
 15|bne|L1|A=[word+1]|B=[word]|XH=[word]|XL=[word+1]
 16|cmpb|word+1|A=7|A=[word+1]|B=[word]|XH=[word]|XL=7|XL=[word+1]
 17|bne|L1|A=7|A=[word+1]|B=[word]|XH=[word]|XL=7|XL=[word+1]
-18|nop||A=7|A=[word]|A=[word+1]|B=7|B=[word]|B=[word+1]|XH=7|XH=[word]|XH=[word+1]|XL=7|XL=[word]|XL=[word+1]|A=B
+18|nop||A=7|A=[word+1]|A=[word]|B=7|B=[word+1]|B=[word]|XH=7|XH=[word+1]|XH=[word]|XL=7|XL=[word+1]|XL=[word]|A=B
 19|||A=[word+1]|B=[word]|XH=[word]|XL=[word+1]
 20|rts||A=[word+1]|B=[word]|XH=[word]|XL=[word+1]
 21|ldaa|#3

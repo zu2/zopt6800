@@ -25,7 +25,11 @@
 	sts	2,x
 	ldaa	#$55
 	staa	4,x
+	lds	2,x
+	tsx
+	ldaa	4,x
 	cmpa	#$55
+	jne	fail
 	rts
 
 	; Indexed LDX reload preserves X=SP+1.
@@ -80,6 +84,7 @@
 	lds	$8000
 	rts
 
+fail:
 	staa	error
 	rts
 unknown:

@@ -62,7 +62,6 @@
 
 	; OR: either operand is 255.
 	ldaa	#255
-	oraa	value
 	rts
 
 	ldaa	#255
