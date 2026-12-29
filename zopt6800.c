@@ -30,6 +30,8 @@ typedef enum {
   BASE_SYMBOL,
   BASE_SP,
   BASE_X,
+  BASE_INPUT_AB,
+  BASE_INPUT_X,
 } ExprBase;
 
 typedef struct {
@@ -55,12 +57,6 @@ typedef struct {
   WordExpr addr;
   int size;
 } MemoryRange;
-
-typedef struct {
-  enum { SAVE_NONE, SAVE_REG, SAVE_MEM, SAVE_UNKNOWN } kind;
-  int reg;
-  MemoryRange memory;
-} Saved;
 
 #define MAX_MEMORY 32
 #define MAX_VALUES (MAX_MEMORY + 24)
@@ -142,7 +138,6 @@ struct Line {
 
   // Calling convention checks
   const Call *call;  // Convention of an exported label
-  Saved saved;       // Backward tracking for keeps
 };
 
 typedef struct {
@@ -1496,7 +1491,7 @@ static WordExpr resolve_address(WordExpr addr, const Registers *regs)
   WordExpr x;
   if (addr.base == BASE_X
       && get_word_expr(value_of(regs, XH), value_of(regs, XL), &x)
-      && x.base != BASE_SP) {
+      && (x.base == BASE_NONE || x.base == BASE_SYMBOL)) {
     x.value += addr.value;
     return x;
   }
@@ -2464,8 +2459,14 @@ static void mark_entries(Line *head)
         || line->export_line || line->has_other_refs)) {
       line->entry = true;
     }
-    if (line->target && is_register_barrier(line)) {
-      line->target->entry = true;
+    if (is_register_barrier(line)) {
+      if (line->target) {
+        line->target->entry = true;
+      }
+      Flow flow = instructions[line->op].flow;
+      if (line->op != OP_LABEL && line->next && flow != JUMP && flow != RETURN) {
+        line->next->entry = true;
+      }
     }
   }
 }
@@ -2657,16 +2658,16 @@ static bool analyze_lines(Line *head)
     if (line->entry) {
       regs = &initial_registers;
     }
-    Flow flow = instructions[line->op].flow;
-    if (is_register_barrier(line)) {
-      regs = flow == JUMP || flow == RETURN ? &unreachable_registers : &initial_registers;
-      continue;
-    }
     if (!regs->conditions) {
       continue;
     }
-
     line->before = regs;
+    if (is_register_barrier(line)) {
+      regs = &unreachable_registers;
+      continue;
+    }
+
+    Flow flow = instructions[line->op].flow;
     line->after = *regs;
     switch (flow) {
     case NORMAL:
@@ -2702,9 +2703,8 @@ static bool analyze_lines(Line *head)
   return changed;
 }
 
-static void analyze_registers(Line *head)
+static void reset_registers(Line *head)
 {
-  mark_entries(head);
   for (Line *line = head; line; line = line->next) {
     line->after = initial_registers;
     line->before = &line->after;
@@ -2713,7 +2713,12 @@ static void analyze_registers(Line *head)
       line->after.conditions = 0;
     }
   }
+}
 
+static void analyze_registers(Line *head)
+{
+  mark_entries(head);
+  reset_registers(head);
   while (analyze_lines(head)) {
     // Repeat until label inputs stop changing.
   }
@@ -2773,138 +2778,88 @@ static void analyze_liveness(Line *tail, int live_at_return)
   }
 }
 
-static const Saved unknown_saved = { .kind = SAVE_UNKNOWN };
-
 // Check calling conventions
 
-static bool same_saved(Saved a, Saved b)
+static bool preserved(const Registers *initial, const Registers *regs, int reg)
 {
-  if (a.kind != b.kind) {
-    return false;
+  if (reg & CCR) {
+    return !(regs->conditions & ~initial->conditions);
   }
-  if (a.kind == SAVE_MEM) {
-    return a.memory.size == b.memory.size && same_word_expr(a.memory.addr, b.memory.addr);
+  for (int r = A; r >= SL; r >>= 1) {
+    if ((reg & r) && !equal_values(value_of(initial, r), value_of(regs, r))) {
+      return false;
+    }
   }
-  return a.reg == b.reg;
+  return true;
 }
 
-static Saved merge_saved(Saved a, Saved b)
+static bool lint_preserved(Line *head, Line *entry, const Registers *initial, int reg)
 {
-  if (a.kind == SAVE_NONE) {
-    return b;
-  }
-  if (b.kind == SAVE_NONE || same_saved(a, b)) {
-    return a;
-  }
-  return unknown_saved;
-}
-
-static Saved saved_at_call(const Line *line, Saved saved)
-{
-  if (saved.kind == SAVE_NONE) {
-    return saved;
-  }
-  const Call *call = call_for_line(line);
-  if (call && saved.kind == SAVE_REG && (call->keeps & saved.reg)) {
-    return saved;
-  }
-  return unknown_saved;
-}
-
-// STX @tmp1 ... LDX @tmp1: trace X back through @tmp1 to X.
-static Saved saved_before(const Line *line, Saved saved)
-{
-  Opcode op = line->op;
-  int write_mask = instructions[op].write_mask;
-  if (saved.kind == SAVE_MEM) {
-    if (!(write_mask & MEM) || op == OP_PSHA || op == OP_PSHB) {
-      return saved;
-    }
-    MemoryRange store;
-    if (!parse_memory_range(line, &store)) {
-      return unknown_saved;
-    }
-    if (!may_overlap(store, saved.memory, line->before)) {
-      return saved;
-    }
-    if (store.size == saved.memory.size && same_word_expr(store.addr, saved.memory.addr)
-        && (op == OP_STAA || op == OP_STAB || op == OP_STX)) {
-      return (Saved){ .kind = SAVE_REG, .reg = instructions[op].read_mask };
-    }
-    return unknown_saved;
+  reset_registers(head);
+  entry->after = *initial;
+  while (analyze_lines(head)) {
+    // Repeat until label inputs stop changing.
   }
 
-  if (saved.kind != SAVE_REG || !(write_mask & saved.reg)) {
-    return saved;
-  }
-  if (saved.reg & (A | B | X)) {
-    if (op == OP_TAB || op == OP_TBA) {
-      saved.reg = instructions[op].read_mask;
-      return saved;
-    }
-    if ((op == OP_LDAA || op == OP_LDAB || op == OP_LDX) && line->mode == DIRECT
-        && parse_memory_range(line, &saved.memory)) {
-      saved.kind = SAVE_MEM;
-      return saved;
-    }
-  }
-  return unknown_saved;
-}
-
-static bool analyze_saved_lines(Line *tail, int reg)
-{
-  Saved result = { .kind = SAVE_REG, .reg = reg };
-  Saved saved = unknown_saved;
-  bool changed = false;
-
-  for (Line *line = tail; line; line = line->prev) {
-    Flow flow = instructions[line->op].flow;
-    if (is_register_barrier(line) || flow == INTERRUPT || line->op == OP_RTI) {
-      saved = unknown_saved;
-    } else if (line->op == OP_RTS) {
-      saved = result;
-    } else if (flow == JUMP) {
-      if (line->target) {
-        saved = line->target->saved;
-      } else if (line->op == OP_JMP) {
-        saved = saved_at_call(line, result);
-      } else {
-        saved = unknown_saved;
-      }
-    } else if (flow == BXX || flow == JXX) {
-      saved = line->target ? merge_saved(saved, line->target->saved) : unknown_saved;
-    } else if (flow == CALL) {
-      saved = saved_at_call(line, saved);
-    } else {
-      saved = saved_before(line, saved);
-    }
-    if (line->op == OP_LABEL && !same_saved(line->saved, saved)) {
-      line->saved = saved;
-      changed = true;
-    }
-  }
-  return changed;
-}
-
-static void lint_keeps(Program *prog, int keeps)
-{
-  analyze_registers(prog->head);
-  for (size_t i = 0; i < sizeof(register_names) / sizeof(register_names[0]); i++) {
-    int reg = register_names[i].mask;
-    if (!(keeps & reg)) {
+  for (Line *line = head; line; line = line->next) {
+    const Registers *regs = line->before;
+    if (!regs->conditions) {
       continue;
     }
-    for (Line *line = prog->head; line; line = line->next) {
-      line->saved = (Saved){0};
+    Flow flow = instructions[line->op].flow;
+    if (is_register_barrier(line) || flow == INTERRUPT || line->op == OP_RTI) {
+      return false;
     }
-    while (analyze_saved_lines(prog->tail, reg)) {
-      // Repeat until label inputs stop changing.
+    if (line->op == OP_RTS && !preserved(initial, regs, reg)) {
+      return false;
     }
+    if (flow == JUMP && !line->target) {
+      if (line->op != OP_JMP) {
+        return false;
+      }
+      Registers result = *regs;
+      execute_call(&result, call_for_line(line));
+      if (!preserved(initial, &result, reg)) {
+        return false;
+      }
+    }
+    if ((flow == BXX || flow == JXX) && !line->target
+        && (regs->conditions & instructions[line->op].condition)) {
+      return false;
+    }
+    if (!line->next && line->after.conditions) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static void lint_keeps(Program *prog)
+{
+  for (Line *line = prog->head; line; line = line->next) {
+    line->entry = false;
+  }
+
+  Registers initial = initial_registers;
+  WordExpr ab = {.base = BASE_INPUT_AB};
+  WordExpr x = {.base = BASE_INPUT_X};
+  initial.values[initial.refs[RA]].expr = high_byte(ab);
+  initial.values[initial.refs[RB]].expr = low_byte(ab);
+  initial.values[initial.refs[RXH]].expr = high_byte(x);
+  initial.values[initial.refs[RXL]].expr = low_byte(x);
+  for (size_t i = 0; i < sizeof(register_names) / sizeof(register_names[0]); i++) {
+    int reg = register_names[i].mask;
     for (Line *line = prog->head; line; line = line->next) {
       if (!line->call || !(line->call->keeps & reg)) {
         continue;
       }
-      if (line->saved.kind != SAVE_REG || line->saved.reg != reg) {
+      initial.conditions = ccr_values(reg & CCR, 0);
+      bool ok = lint_preserved(prog->head, line, &initial, reg);
+      if (ok && (reg & CCR)) {
+        initial.conditions = ccr_values(0, reg);
+        ok = lint_preserved(prog->head, line, &initial, reg);
+      }
+      if (!ok) {
         fprintf(stderr, "line %d: warning: %s: ", line->export_line->lineno, line->label);
         dump_register_mask(stderr, reg);
         fprintf(stderr, " may not be preserved\n");
@@ -2915,14 +2870,12 @@ static void lint_keeps(Program *prog, int keeps)
 
 static int lint(Program *prog)
 {
-  int keeps = 0;
   int status = collect_calls(prog->head);
   for (Line *entry = prog->head; entry; entry = entry->next) {
     const Call *call = entry->call;
     if (!call) {
       continue;
     }
-    keeps |= call->keeps;
     analyze_liveness(prog->tail, S | call->out);
     int missing = entry->live & (A | B | X | HNZVC) & ~call->in;
     if (missing) {
@@ -2932,9 +2885,7 @@ static int lint(Program *prog)
       fputc('\n', stderr);
     }
   }
-  if (keeps) {
-    lint_keeps(prog, keeps);
-  }
+  lint_keeps(prog);
   return status;
 }
 

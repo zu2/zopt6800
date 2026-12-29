@@ -1,0 +1,9 @@
+line 4: warning: overwrite: A may not be preserved
+line 14: warning: index_bad: A may not be preserved
+line 16: warning: split: A may not be preserved
+line 17: warning: alias: A may not be preserved
+line 18: warning: symbol_index: A may not be preserved
+line 20: warning: unknown: A may not be preserved
+line 5: warning: partial: X may not be preserved
+line 11: warning: tail_bad: X may not be preserved
+line 15: warning: opaque: X may not be preserved
