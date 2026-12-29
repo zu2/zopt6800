@@ -1963,32 +1963,28 @@ static void record_x_sp_offset(Registers *regs, int offset)
 
 typedef struct {
   Bits bits;
-  int clear;
-  int set;
+  Conditions conditions;
 } AluResult;
+
+static Conditions nz_conditions(Bits bits)
+{
+  Conditions values = ~(CC_N & CC_Z);
+  if (bits.clear & 0x80) values &= ~CC_N;
+  if (bits.set & 0x80) values &= CC_N;
+  if (bits.clear == 255) values &= CC_Z;
+  if (bits.set) values &= ~CC_Z;
+  return values;
+}
 
 static AluResult alu_bits(Bits bits)
 {
-  AluResult r = {.bits = bits};
-  if (bits.clear & 0x80) {
-    r.clear |= N;
-  }
-  if (bits.set & 0x80) {
-    r.set |= N;
-  }
-  if (bits.clear == 255) {
-    r.set |= Z;
-  }
-  if (bits.set) {
-    r.clear |= Z;
-  }
-  return r;
+  return (AluResult){bits, nz_conditions(bits)};
 }
 
 static AluResult merge_alu(AluResult a, AluResult b)
 {
   return (AluResult){{a.bits.clear & b.bits.clear, a.bits.set & b.bits.set},
-                     a.clear & b.clear, a.set & b.set};
+                     a.conditions | b.conditions};
 }
 
 static int carry_out(Bits a, Bits b, int mask, int carry)
@@ -2039,28 +2035,28 @@ static AluResult add8(Bits a, Bits b, int carry)
   int h = carry_out(a, b, 15, carry);
   int c = carry_out(a, b, 255, carry);
   if (h == 0) {
-    r.clear |= H;
+    r.conditions &= ~CC_H;
   } else if (h == 1) {
-    r.set |= H;
+    r.conditions &= CC_H;
   }
   if (c == 0) {
-    r.clear |= C;
+    r.conditions &= ~CC_C;
   } else if (c == 1) {
-    r.set |= C;
+    r.conditions &= CC_C;
   }
 
   int lo = signed_min(a) + signed_min(b) + carry;
   int hi = signed_max(a) + signed_max(b) + carry;
   if (lo >= -128 && hi <= 127) {
-    r.clear |= V;
+    r.conditions &= ~CC_V;
   } else if (hi < -128 || lo > 127) {
-    r.set |= V;
+    r.conditions &= CC_V;
   }
 
   lo = a.set + b.set + carry;
   hi = (255 & ~a.clear) + (255 & ~b.clear) + carry;
   if ((lo > 0 && hi < 256) || lo > 256) {
-    r.clear |= Z;
+    r.conditions &= ~CC_Z;
   }
   return r;
 }
@@ -2073,12 +2069,14 @@ static AluResult sub8(Bits a, Bits b, int borrow)
 
   AluResult r = add8(a, (Bits){b.set, b.clear}, 1 - borrow);
   // Carry -> borrow.
-  int clear = r.clear;
-  r.clear = (r.clear & ~(H | C)) | (r.set & C);
-  r.set = (r.set & ~(H | C)) | (clear & C);
+  r.conditions = ((r.conditions & CC_C) >> C)
+               | ((r.conditions & ~CC_C) << C);
 
-  if (!borrow && ((a.clear & b.set) || (a.set & b.clear))) {
-    r.clear |= Z;
+  if (!borrow) {
+    r.conditions &= ~(CC_Z & (CC_N | CC_V | CC_C));
+    if ((a.clear & b.set) || (a.set & b.clear)) {
+      r.conditions &= ~CC_Z;
+    }
   }
   return r;
 }
@@ -2094,21 +2092,9 @@ static AluResult sub8_value(const Value *lhs, const Value *rhs, int borrow)
 static AluResult shift_result(Bits bits, int carry)
 {
   AluResult r = alu_bits(bits);
-  if (carry >= 0) {
-    if (carry) {
-      r.set |= C;
-    } else {
-      r.clear |= C;
-    }
-    int n = bit_value(bits, 0x80);
-    if (n >= 0) {
-      if (n != carry) {
-        r.set |= V;
-      } else {
-        r.clear |= V;
-      }
-    }
-  }
+  if (carry == 0) r.conditions &= ~CC_C;
+  if (carry == 1) r.conditions &= CC_C;
+  r.conditions &= ~(CC_N ^ CC_V ^ CC_C);
   return r;
 }
 
@@ -2137,7 +2123,8 @@ static AluResult shift_right8(Bits a, int high)
 static void step_word(AluResult word[2], Bits high, Bits low, bool inc)
 {
   word[1] = inc ? add8(low, bits_of(1), 0) : sub8(low, bits_of(1), 0);
-  int carry = (word[1].set & C) ? 1 : (word[1].clear & C) ? 0 : -1;
+  int carry = !(word[1].conditions & ~CC_C) ? 1
+      : !(word[1].conditions & CC_C) ? 0 : -1;
   word[0] = inc ? add8(high, bits_of(0), carry) : sub8(high, bits_of(0), carry);
 }
 
@@ -2186,11 +2173,11 @@ static AluResult byte_alu(const Registers *regs, const Line *line)
 
   switch (line->op) {
   case OP_TAP:
-    return (AluResult){.clear = a.clear & CCR, .set = a.set & CCR};
+    return (AluResult){.conditions = ccr_values(a.clear & CCR, a.set & CCR)};
   case OP_TPA: {
     Bits bits = ccr_bits(regs->conditions);
     bits.set |= 0xc0;
-    return (AluResult){.bits = bits};
+    return (AluResult){.bits = bits, .conditions = UINT64_MAX};
   }
   case OP_INCA:
   case OP_INCB:
@@ -2246,9 +2233,9 @@ static AluResult byte_alu(const Registers *regs, const Line *line)
       AluResult r = shift_left8(a, carry);
       int h = bit_value(a, 8);
       if (h == 0) {
-        r.clear |= H;
+        r.conditions &= ~CC_H;
       } else if (h == 1) {
-        r.set |= H;
+        r.conditions &= CC_H;
       }
       return r;
     }
@@ -2278,7 +2265,7 @@ static AluResult byte_alu(const Registers *regs, const Line *line)
     return alu_bits((Bits){(a.clear & b.clear) | (a.set & b.set),
                            (a.clear & b.set) | (a.set & b.clear)});
   default:
-    return (AluResult){0};
+    return (AluResult){.conditions = UINT64_MAX};
   }
 }
 
@@ -2290,8 +2277,10 @@ static AluResult cpx_alu(const Registers *regs, const Line *line)
   // MC6800: N/V from XH - operand high, Z from both bytes.
   AluResult h = sub8_value(value_of(regs, XH), &rhs[0], 0);
   AluResult l = sub8_value(value_of(regs, XL), &rhs[1], 0);
-  return (AluResult){.clear = (h.clear & (N | V)) | ((h.clear | l.clear) & Z),
-                     .set = (h.set & (N | V)) | (h.set & l.set & Z)};
+  Conditions values = h.conditions;
+  if (l.conditions & ~CC_Z) values |= (values & CC_Z) >> Z;
+  if (!(l.conditions & CC_Z)) values &= ~CC_Z;
+  return (AluResult){.conditions = values};
 }
 
 static void keep_ccr(Registers *regs, int keeps)
@@ -2305,7 +2294,7 @@ static void keep_ccr(Registers *regs, int keeps)
 }
 
 // Z tests both bytes, or one byte if the other is zero.
-static bool record_word_nz(Registers *regs, int high_reg, int low_reg)
+static void record_word_nz(Registers *regs, int high_reg, int low_reg)
 {
   int reg = high_reg | low_reg;
   Value *h = mutable_value(regs, high_reg);
@@ -2332,8 +2321,10 @@ static bool record_word_nz(Registers *regs, int high_reg, int low_reg)
     if (h->bits.clear == 255 && l->bits.clear == 255) {
       regs->conditions &= CC_Z;
     }
+    if (h->nz & N) {
+      regs->conditions &= ~(CC_N & CC_Z);
+    }
   }
-  return (regs->z_words & reg) && (h->nz & N);
 }
 
 static void record_nz(Registers *regs)
@@ -2343,18 +2334,13 @@ static void record_nz(Registers *regs)
       && value_of(regs, XL) == value_of(regs, SL)) {
     regs->z_words |= X | S;
   }
-  bool same_nz = record_word_nz(regs, XH, XL);
-  same_nz |= record_word_nz(regs, SH, SL);
+  record_word_nz(regs, XH, XL);
+  record_word_nz(regs, SH, SL);
   for (int i = 0; i < MAX_VALUES; i++) {
     const Value *v = &regs->values[i];
     if (value_used(v) && v->nz) {
-      AluResult r = alu_bits(v->bits);
-      regs->conditions &= ccr_values(r.clear & v->nz, r.set & v->nz);
-      same_nz |= (v->nz & (N | Z)) == (N | Z);
+      regs->conditions &= keep_conditions(nz_conditions(v->bits), v->nz);
     }
-  }
-  if (same_nz) {
-    regs->conditions &= ~(CC_N & CC_Z);
   }
 }
 
@@ -2568,13 +2554,15 @@ static bool execute(Registers *regs, Line *line)
     record_bits(mutable_value(regs, XH), result[0].bits);
     record_bits(mutable_value(regs, XL), result[1].bits);
 
-    alu.clear |= result[1].clear & Z;
+    if (!(result[1].conditions & CC_Z)) {
+      alu.conditions &= ~CC_Z;
+    }
     // INX: X == $FFFF, DEX: X == $0001.
     if (inc ? h->bits.clear : h->bits.set) {
-      alu.clear |= Z;
+      alu.conditions &= ~CC_Z;
     }
     if (!inc && h == l) {
-      alu.clear |= Z;
+      alu.conditions &= ~CC_Z;
     }
     break;
   }
@@ -2683,9 +2671,8 @@ static bool execute(Registers *regs, Line *line)
   }
 
   unify_numbers(regs);
-  int alu_flag_mask = write_mask & CCR & ~(ins->clear | ins->set);
-  regs->conditions &= ccr_values(ins->clear | (alu.clear & alu_flag_mask),
-                                  ins->set | (alu.set & alu_flag_mask));
+  regs->conditions &= keep_conditions(alu.conditions, write_mask);
+  regs->conditions &= ccr_values(ins->clear, ins->set);
   record_nz(regs);
 
   // N/Z may still describe an unchanged Value.
@@ -2853,15 +2840,9 @@ static void record_equal(Registers *regs)
   case OP_CPX:
     record_word(regs, XH, XL, cmp);
     break;
-  case OP_BITA:
-  case OP_BITB:
-  case OP_TST:
-    break;
   default:
-    return;
+    break;
   }
-
-  regs->conditions &= ccr_values(regs->cmp_flags & (N | V | C), 0);
 }
 
 // Record bits in a snapshot of the operand.
@@ -2879,13 +2860,11 @@ static void record_bit_test(Registers *regs)
   const Line *cmp = regs->cmp;
   Value *a = mutable_value(regs, cmp->op == OP_BITA ? A : B);
   Value b = byte_value(regs, cmp);
-  Bits bits = ccr_bits(regs->conditions);
-  int clear = bits.clear & regs->cmp_flags;
-  int set = bits.set & regs->cmp_flags;
-  if (set & Z) {
+  Conditions known = keep_conditions(regs->conditions, regs->cmp_flags);
+  if (!(known & ~CC_Z)) {
     record_bits(a, (Bits){.clear = b.bits.set});
     record_bits(&b, (Bits){.clear = a->bits.set});
-  } else if (clear & Z) {
+  } else if (!(known & CC_Z)) {
     int mask = number_of(b.bits);
     if (mask > 0 && !(mask & (mask - 1))) {
       record_bits(a, (Bits){.set = mask});
@@ -2895,8 +2874,8 @@ static void record_bit_test(Registers *regs)
       record_bits(&b, (Bits){.set = mask});
     }
   }
-  Bits sign = {(clear & N) ? 0x80 : 0,
-               (set & N) ? 0x80 : 0};
+  Bits sign = {!(known & CC_N) ? 0x80 : 0,
+               !(known & ~CC_N) ? 0x80 : 0};
   if ((b.bits.set & 0x80) || sign.set) {
     record_bits(a, sign);
   }
@@ -2905,8 +2884,7 @@ static void record_bit_test(Registers *regs)
   }
   record_operand(regs, &b);
   AluResult r = byte_alu(regs, cmp);
-  regs->conditions &= ccr_values(r.clear & regs->cmp_flags,
-                                  r.set & regs->cmp_flags);
+  regs->conditions &= keep_conditions(r.conditions, regs->cmp_flags);
 }
 
 // Restrict a <= b (strict: a < b).
@@ -2999,9 +2977,9 @@ static bool record_compare(Registers *regs)
     rhs = word[0];
     // CPX: N/V compare XH, Z compares XH:XL.
     // Convert word Z to possible high-byte Z.
-    if (low.clear & Z) {
+    if (!(low.conditions & CC_Z)) {
       known = keep_conditions(known & ~CC_Z, ~Z);
-    } else if (!(low.set & Z)) {
+    } else if (low.conditions & ~CC_Z) {
       known |= (known & ~CC_Z) << Z;
     }
     if (!known) return false;
@@ -3018,8 +2996,7 @@ static bool record_compare(Registers *regs)
   AluResult r = cmp->op == OP_CPX
       ? cpx_alu(regs, cmp)
       : byte_alu(regs, cmp);
-  regs->conditions &= ccr_values(r.clear & regs->cmp_flags,
-                                  r.set & regs->cmp_flags);
+  regs->conditions &= keep_conditions(r.conditions, regs->cmp_flags);
   return true;
 }
 
