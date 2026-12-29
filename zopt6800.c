@@ -1222,7 +1222,7 @@ static ByteExpr low_byte(WordExpr word)
 
 static bool parse_imm8(const Line *line, ByteExpr *expr)
 {
-  if (line->mode != IMMEDIATE || instructions[line->op].size[IMMEDIATE] != 2) {
+  if (line->mode != IMMEDIATE) {
     return false;
   }
 
@@ -1446,7 +1446,7 @@ static Operand operand_at(const Registers *regs, unsigned high)
 
 static bool same_byte(const Registers *regs, ValueId a, ValueId b)
 {
-  return a == b || (a && b && equal_values(&regs->values[a], &regs->values[b]));
+  return equal_values(&regs->values[a], &regs->values[b]);
 }
 
 static bool same_value(const Registers *regs, Operand a, Operand b)
@@ -1696,7 +1696,7 @@ static void record_word_expr(Registers *regs, unsigned high, WordExpr word)
   unify_values(regs, l, regs->refs[high + 1]);
 }
 
-static void record_word_arithmetic(Registers *regs, const Line *line)
+static void record_word_arithmetic(Registers *regs, const Line *line, const Value *high)
 {
   const Line *prev = line->prev;
   bool add = line->op == OP_ADCA;
@@ -1711,10 +1711,9 @@ static void record_word_arithmetic(Registers *regs, const Line *line)
   if (!get_word_expr(value_of(before, A), value_of(before, B), &lhs)) {
     return;
   }
-  Registers old = *before, current = *line->before;
+  Registers old = *before;
   Value low = old.values[byte_value(&old, prev)];
-  Value high = current.values[byte_value(&current, line)];
-  if (!get_word_expr(&high, &low, &rhs)) {
+  if (!get_word_expr(high, &low, &rhs)) {
     return;
   }
 
@@ -2147,10 +2146,6 @@ static void execute(Registers *regs, Line *line)
     rhs = word_value(regs, line);
     set_operand(regs, line->op == OP_LDX ? RXH : RSH, rhs);
     n_z = rhs;
-    if (line->op == OP_LDS && !same_value(regs, rhs, operand_at(before, RSH))) {
-      invalidate_sp(regs);
-      invalidate_indexed(regs);
-    }
     break;
   case OP_STX:
   case OP_STS:
@@ -2282,7 +2277,7 @@ static void execute(Registers *regs, Line *line)
       break;
     }
     if (line->op == OP_ADCA || line->op == OP_SBCA) {
-      record_word_arithmetic(regs, line);
+      record_word_arithmetic(regs, line, &regs->values[rhs.low]);
       n_z.low = regs->refs[RA];
     }
     break;
@@ -2293,7 +2288,10 @@ static void execute(Registers *regs, Line *line)
       changes &= ~reg;
     }
   }
-  if (changes & X) {
+  if (line->op == OP_LDS && (changes & S)) {
+    invalidate_sp(regs);
+    invalidate_indexed(regs);
+  } else if (changes & X) {
     invalidate_indexed(regs);
   }
 
@@ -3682,7 +3680,7 @@ static bool shorten_instructions(Program *prog)
   for (Line *line = prog->head; line; line = line->next) {
     line->replacement = INVALID_OPCODE;
     const Instruction *ins = &instructions[line->op];
-    if (!line->before->conditions || !optimizable_instruction(line) || ins->size[line->mode] <= 1
+    if (!optimizable_instruction(line) || ins->size[line->mode] <= 1
         || (ins->write_mask & ~(A | B | CCR))) {
       continue;
     }
