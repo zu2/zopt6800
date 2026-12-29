@@ -53,7 +53,7 @@ L1:
 	.code
 	ldx	#_a+1
 	staa	2,x
-	ldab	_a+3
+	tab
 	clra
 
 	.code

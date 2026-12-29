@@ -1,6 +1,6 @@
 	staa	0,x
-	staa	1,x
 	adcb	#2
+	staa	1,x
 	clrb
 	rts
 

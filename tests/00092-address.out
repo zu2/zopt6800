@@ -10,14 +10,14 @@
 	.code
 	ldx	#_a-1
 	staa	1,x
-	ldab	_a
+	tab
 	clra
 
 	.code
 	ldx	#_a+2
 	staa	3,x
-	staa	_a+6
 	adcb	#2
+	staa	_a+6
 	clrb
 	rts
 
@@ -28,8 +28,8 @@
 
 	.code
 	staa	2+3,x
-	staa	1,x
 	adcb	#2
+	staa	1,x
 	clrb
 	rts
 

@@ -1562,8 +1562,9 @@ static bool may_overlap(MemoryRange first, MemoryRange second, const Registers *
 // Memory maps addresses to values, not the reverse.
 static int find_location(const Registers *regs, WordExpr addr)
 {
+  addr = resolve_address(addr, regs);
   for (unsigned i = 0; i < regs->nmemory; i++) {
-    if (same_word_expr(regs->memory[i].addr, addr)) {
+    if (same_word_expr(resolve_address(regs->memory[i].addr, regs), addr)) {
       return i;
     }
   }
@@ -3407,44 +3408,33 @@ static bool can_move_tsx(const Line *label)
   return true;
 }
 
-static Line *find_movable_tsx(Line *head)
+static bool move_tsx_before_label(Program *prog)
 {
-  for (Line *label = head; label; label = label->next) {
-    if (label->op != OP_LABEL || label->entry || !label->before->conditions || is_register_barrier(label)) {
+  for (Line *tsx = prog->head; tsx; tsx = tsx->next) {
+    if (tsx->op != OP_TSX || is_register_barrier(tsx) || !tsx->changes) {
       continue;
     }
-    if (is_register_barrier(label->prev)) {
+    Line *label = tsx->prev;
+    if (!label || label->op != OP_LABEL || label->entry || is_register_barrier(label)) {
       continue;
     }
-    Flow flow = instructions[label->prev->op].flow;
-    if (flow == JUMP || flow == RETURN) {
+    Line *prev = label->prev;
+    if (!prev || is_register_barrier(prev) || !prev->after.conditions
+        || !can_move_tsx(label)) {
       continue;
     }
-    Line *tsx = label->next;
-    if (!tsx || tsx->op != OP_TSX || is_register_barrier(tsx) || x_is_sp_plus_1(tsx->before)) {
-      continue;
-    }
-
-    if (can_move_tsx(label)) {
-      return tsx;
-    }
+    unlink_line(prog, tsx);
+    tsx->prev = prev;
+    tsx->next = label;
+    prev->next = tsx;
+    label->prev = tsx;
+    return true;
   }
-  return NULL;
-}
-
-static void move_tsx_before_label(Program *prog, Line *tsx)
-{
-  Line *label = tsx->prev;
-  unlink_line(prog, tsx);
-  tsx->prev = label->prev;
-  tsx->next = label;
-  label->prev->next = tsx;
-  label->prev = tsx;
+  return false;
 }
 
 static Line *find_tsx_end(Line *tsx, int delta)
 {
-  bool indexed = false;
   for (Line *p = tsx->next; p; p = p->next) {
     const Instruction *ins = &instructions[p->op];
     if (p->op == OP_LABEL || is_register_barrier(p) || ins->flow != NORMAL) {
@@ -3463,10 +3453,9 @@ static Line *find_tsx_end(Line *tsx, int delta)
       if (offset < 0 || offset > 255) {
         return NULL;
       }
-      indexed = true;
     }
     if ((ins->write_mask & X) || !(p->live & X)) {
-      return indexed ? p : NULL;
+      return p;
     }
   }
   return NULL;
@@ -3478,6 +3467,7 @@ static bool remove_tsx(Program *prog)
   for (Line *tsx = prog->head; tsx; tsx = tsx->next) {
     int offset;
     if (tsx->op != OP_TSX || is_register_barrier(tsx)
+        || !(tsx->live & X)
         || !get_x_sp_offset(tsx->before, &offset) || offset == 1) {
       continue;
     }
@@ -3552,37 +3542,19 @@ static bool remove_stack_transfer(Program *prog)
 }
 
 // STAB foo / ... / LDAB foo / STAB bar -> STAB foo / STAB bar / ...
-static Line *find_transfer_source(Line *load, MemoryRange src, MemoryRange dst)
+static Opcode transfer_store(const Line *load, const Line *p)
 {
-  const Registers *regs = load->before;
-  WordExpr from = resolve_address(src.addr, regs);
-
-  for (Line *p = load->prev; p; p = p->prev) {
-    const Instruction *ins = &instructions[p->op];
-    if (is_register_barrier(p) || p->op == OP_LABEL || ins->flow != NORMAL
-        || ((ins->read_mask | ins->write_mask) & S) || (ins->write_mask & X)) {
-      break;
-    }
-    if (p->mode == INHERENT || p->mode == IMMEDIATE) {
-      continue;
-    }
-
-    MemoryRange range;
-    if (!parse_memory_range(p, &range)) {
-      break;
-    }
-    if ((p->op == OP_LDAA || p->op == OP_LDAB || p->op == OP_STAA || p->op == OP_STAB)
-        && same_word_expr(resolve_address(range.addr, regs), from)) {
-      return p;
-    }
-    if ((ins->write_mask & MEM) && may_overlap(range, src, regs)) {
-      break;
-    }
-    if (may_overlap(range, dst, regs)) {
-      break;
+  for (int reg = A; reg >= B; reg >>= 1) {
+    Registers regs = p->after;
+    Line replacement = {.op = reg == A ? OP_LDAA : OP_LDAB,
+                        .mode = load->mode, .operand = load->operand,
+                        .before = &p->after};
+    execute(&regs, &replacement);
+    if (!(replacement.changes & (reg | p->live))) {
+      return reg == A ? OP_STAA : OP_STAB;
     }
   }
-  return NULL;
+  return INVALID_OPCODE;
 }
 
 static bool move_transfer(Program *prog)
@@ -3593,33 +3565,46 @@ static bool move_transfer(Program *prog)
           || (load->op == OP_LDAB && store->op == OP_STAB))) {
       continue;
     }
-    if (is_register_barrier(load) || is_register_barrier(store)) {
+    if (is_register_barrier(load) || is_register_barrier(store)
+        || !(load->changes & (A | B))
+        || (store->live & (load->changes | store->changes))) {
       continue;
     }
     MemoryRange from, to;
-    if (!parse_memory_range(load, &from) || !parse_memory_range(store, &to)
-        || may_overlap(from, to, load->before)) {
+    if (!parse_memory_range(load, &from) || !parse_memory_range(store, &to)) {
       continue;
     }
-    Line *src = find_transfer_source(load, from, to);
-    if (!src) {
-      continue;
+
+    const Registers *regs = load->before;
+    for (Line *p = load->prev; p; p = p->prev) {
+      if (is_register_barrier(p) || p->op == OP_LABEL
+          || instructions[p->op].flow != NORMAL) {
+        break;
+      }
+      Opcode op = transfer_store(load, p);
+      if (op != INVALID_OPCODE) {
+        store->op = op;
+        unlink_line(prog, store);
+        store->prev = p;
+        store->next = p->next;
+        p->next->prev = store;
+        p->next = store;
+        remove_instruction(prog, load);
+        return true;
+      }
+      if (p->changes & (X | S)) {
+        break;
+      }
+      if (p->mode == INHERENT || p->mode == IMMEDIATE) {
+        continue;
+      }
+      MemoryRange range;
+      if (!parse_memory_range(p, &range)
+          || ((p->changes & MEM) && may_overlap(range, from, regs))
+          || may_overlap(range, to, regs)) {
+        break;
+      }
     }
-    if (store->live & instructions[load->op].write_mask) {
-      continue;
-    }
-    if (src->op == OP_LDAA || src->op == OP_STAA) {
-      store->op = OP_STAA;
-    } else {
-      store->op = OP_STAB;
-    }
-    unlink_line(prog, store);
-    store->prev = src;
-    store->next = src->next;
-    src->next->prev = store;
-    src->next = store;
-    remove_instruction(prog, load);
-    return true;
   }
   return false;
 }
@@ -3707,12 +3692,8 @@ static void optimize(Program *prog)
       continue;
     }
 
-    if (move_tsx) {
-      Line *tsx = find_movable_tsx(prog->head);
-      if (tsx) {
-        move_tsx_before_label(prog, tsx);
-        continue;
-      }
+    if (move_tsx && move_tsx_before_label(prog)) {
+      continue;
     }
 
     // Preserve transfer and indexed-addressing patterns until rewritten.

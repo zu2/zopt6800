@@ -2,6 +2,7 @@
 	.export Test3
 	.export Test4
 	.export Test5
+	.export Test6
 ; STAB sets N/Z for A too. PULB does not change A or CCR.
 	ldaa value
 	ldab value
@@ -56,3 +57,16 @@ Test5:
 	ldab #0
 	stab result
 L5:	rts
+
+; STAB sets N/Z for A even after B is changed.
+Test6:
+	ldaa value
+	tab
+	stab result
+	pulb
+	clc
+	jsr read_c
+	tsta
+	beq L6
+	stab result
+L6:	rts

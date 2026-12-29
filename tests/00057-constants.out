@@ -59,17 +59,15 @@ Test5:
 Test6:
 	ldaa	#10
 	staa	a
-	tab
-	stab	c
-	incb
+	staa	c
+	ldab	#11
 	rts
 
 Test7:
 	ldab	#20
 	stab	b
-	tba
-	staa	d
-	deca
+	stab	d
+	ldaa	#19
 	rts
 
 Test8:
