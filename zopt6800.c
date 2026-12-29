@@ -2120,12 +2120,14 @@ static AluResult shift_right8(Bits a, int high)
   return shift_result(bits, bit_value(a, 1));
 }
 
-static void step_word(AluResult word[2], Bits high, Bits low, bool inc)
+static void step_word(Bits word[2], Bits high, Bits low, bool inc)
 {
-  word[1] = inc ? add8(low, bits_of(1), 0) : sub8(low, bits_of(1), 0);
-  int carry = !(word[1].conditions & ~CC_C) ? 1
-      : !(word[1].conditions & CC_C) ? 0 : -1;
-  word[0] = inc ? add8(high, bits_of(0), carry) : sub8(high, bits_of(0), carry);
+  AluResult l = inc ? add8(low, bits_of(1), 0) : sub8(low, bits_of(1), 0);
+  int carry = !(l.conditions & ~CC_C) ? 1
+      : !(l.conditions & CC_C) ? 0 : -1;
+  word[1] = l.bits;
+  word[0] = (inc ? add8(high, bits_of(0), carry)
+                 : sub8(high, bits_of(0), carry)).bits;
 }
 
 static void record_sp_step(Registers *regs, const Registers *before,
@@ -2149,10 +2151,10 @@ static void record_sp_step(Registers *regs, const Registers *before,
       record_word_expr(regs, SH, SL, word);
     }
   }
-  AluResult result[2];
+  Bits result[2];
   step_word(result, h->bits, l->bits, inc);
-  record_bits(mutable_value(regs, SH), result[0].bits);
-  record_bits(mutable_value(regs, SL), result[1].bits);
+  record_bits(mutable_value(regs, SH), result[0]);
+  record_bits(mutable_value(regs, SL), result[1]);
 }
 
 static AluResult byte_alu(const Registers *regs, const Line *line)
@@ -2521,12 +2523,12 @@ static bool execute(Registers *regs, Line *line)
     copy_register(regs, A, B);
     break;
   case OP_TSX: {
-    AluResult word[2];
+    Bits word[2];
     step_word(word, value_of(&before, SH)->bits,
               value_of(&before, SL)->bits, true);
     record_word_expr(regs, XH, XL, (WordExpr){.base = BASE_SP, .value = 1});
-    record_bits(mutable_value(regs, XH), word[0].bits);
-    record_bits(mutable_value(regs, XL), word[1].bits);
+    record_bits(mutable_value(regs, XH), word[0]);
+    record_bits(mutable_value(regs, XL), word[1]);
     break;
   }
   case OP_TXS:
@@ -2549,20 +2551,21 @@ static bool execute(Registers *regs, Line *line)
       record_word_expr(regs, XH, XL, word);
     }
 
-    AluResult result[2];
+    Bits result[2];
     step_word(result, h->bits, l->bits, inc);
-    record_bits(mutable_value(regs, XH), result[0].bits);
-    record_bits(mutable_value(regs, XL), result[1].bits);
+    record_bits(mutable_value(regs, XH), result[0]);
+    record_bits(mutable_value(regs, XL), result[1]);
 
-    if (!(result[1].conditions & CC_Z)) {
-      alu.conditions &= ~CC_Z;
-    }
     // INX: X == $FFFF, DEX: X == $0001.
-    if (inc ? h->bits.clear : h->bits.set) {
-      alu.conditions &= ~CC_Z;
-    }
-    if (!inc && h == l) {
-      alu.conditions &= ~CC_Z;
+    if (inc) {
+      if (h->bits.clear || l->bits.clear) {
+        alu.conditions &= ~CC_Z;
+      }
+    } else {
+      if (h->bits.set || (l->bits.set & 0xfe)
+          || (l->bits.clear & 1) || h == l) {
+        alu.conditions &= ~CC_Z;
+      }
     }
     break;
   }
