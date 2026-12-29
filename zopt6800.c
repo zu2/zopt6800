@@ -1767,25 +1767,6 @@ static void invalidate_sp(Registers *regs)
   }
 }
 
-// TXS: X = SP+1.
-static void record_x_sp_offset(Registers *regs, int offset)
-{
-  int known;
-  if (get_x_sp_offset(regs, &known) && known == offset) {
-    return;
-  }
-  Value *h = &regs->values[regs->refs[RXH]];
-  Value *l = &regs->values[regs->refs[RXL]];
-  // One Value cannot hold both HIGH and LOW expressions.
-  if (h == l) {
-    return;
-  }
-  h->expr = (ByteExpr){0};
-  l->expr = (ByteExpr){0};
-  record_word_expr(regs, RXH,
-                   (WordExpr){.base = BASE_SP, .value = offset});
-}
-
 typedef struct {
   Bits bits;
   Conditions conditions;
@@ -2144,7 +2125,7 @@ static void restrict_nz(Registers *regs)
 
 static void compact_values(Registers *regs);
 
-static bool execute(Registers *regs, Line *line)
+static void execute(Registers *regs, Line *line)
 {
   const Registers *before = &line->before;
   const Instruction *ins = &instructions[line->op];
@@ -2152,7 +2133,7 @@ static bool execute(Registers *regs, Line *line)
   if (!changes || ((line->op == OP_TSX || line->op == OP_TXS)
                    && x_is_sp_plus_1(regs))) {
     line->changes = 0;
-    return true;
+    return;
   }
 
   Operand n_z = {0}, lhs = {0}, rhs = {0};
@@ -2210,7 +2191,14 @@ static bool execute(Registers *regs, Line *line)
     Operand sp = word_step(regs, operand_at(regs, RXH), false);
     invalidate_sp(regs);
     set_operand(regs, RSH, sp);
-    record_x_sp_offset(regs, 1);
+    Value *h = &regs->values[regs->refs[RXH]];
+    Value *l = &regs->values[regs->refs[RXL]];
+    // One Value cannot hold both HIGH and LOW expressions.
+    if (h != l && !x_is_sp_plus_1(regs)) {
+      h->expr = (ByteExpr){0};
+      l->expr = (ByteExpr){0};
+      record_word_expr(regs, RXH, (WordExpr){.base = BASE_SP, .value = 1});
+    }
     break;
   }
   case OP_INX:
@@ -2342,7 +2330,6 @@ static bool execute(Registers *regs, Line *line)
     keep_compare(regs, ~line->changes);
   }
   compact_values(regs);
-  return regs->conditions != 0;
 }
 
 // Copy only referenced values, preserving equality classes.
@@ -2406,8 +2393,17 @@ static bool same_value_facts(Value a, Value b)
       && same_byte_expr(a.expr, b.expr);
 }
 
-static bool merge_values(Registers *regs, const Registers *src)
+static bool merge_registers(Line *label, const Registers *src)
 {
+  if (!src->conditions) {
+    return false;
+  }
+  Registers *regs = &label->before;
+  if (!regs->conditions) {
+    *regs = is_register_barrier(label) ? initial_registers : *src;
+    return true;
+  }
+
   Registers out = {.conditions = regs->conditions | src->conditions};
   ValuePair pairs[MAX_VALUES] = {0};
   out.cmp_flags = regs->cmp == src->cmp ? regs->cmp_flags & src->cmp_flags : 0;
@@ -2472,16 +2468,6 @@ static void mark_entries(Line *head)
       line->target->entry = true;
     }
   }
-}
-
-static bool merge_registers(Line *label, const Registers *src)
-{
-  Registers *regs = &label->before;
-  if (!regs->conditions) {
-    *regs = is_register_barrier(label) ? initial_registers : *src;
-    return true;
-  }
-  return merge_values(regs, src);
 }
 
 static void record_bit_test(Registers *regs)
@@ -2613,25 +2599,26 @@ static bool record_compare(Registers *regs)
   return true;
 }
 
-static bool record_branch(Registers *regs, Conditions condition)
+static void record_branch(Registers *regs, Conditions condition)
 {
   regs->conditions &= condition;
   if (!regs->conditions) {
-    return false;
+    return;
   }
   restrict_nz(regs);
   if (!record_compare(regs)) {
-    return false;
+    regs->conditions = 0;
+    return;
   }
   for (ValueId i = 1; i <= regs->nvalues; i++) {
     const Value *v = &regs->values[i];
     if (v->bits.clear & v->bits.set) {
-      return false;
+      regs->conditions = 0;
+      return;
     }
   }
   record_nz(regs);
   compact_values(regs);
-  return regs->conditions != 0;
 }
 
 static void execute_call(Registers *regs, const Call *call)
@@ -2655,61 +2642,60 @@ static void execute_call(Registers *regs, const Call *call)
 
 static bool analyze_lines(Line *head)
 {
-  Registers regs;
-  bool reached = false;
+  Registers regs = {0};
   bool changed = false;
 
   for (Line *line = head; line; line = line->next) {
     if (line->op == OP_LABEL) {
-      if (reached) {
-        changed |= merge_registers(line, &regs);
-      }
+      changed |= merge_registers(line, &regs);
       regs = line->before;
-      reached = regs.conditions != 0;
       continue;
     }
 
     if (line->entry) {
-      reached = true;
       regs = initial_registers;
     }
     Flow flow = instructions[line->op].flow;
     if (is_register_barrier(line)) {
       regs = initial_registers;
-      reached = flow != JUMP && flow != RETURN;
+      if (flow == JUMP || flow == RETURN) {
+        regs.conditions = 0;
+      }
       continue;
     }
-    if (!reached) {
+    if (!regs.conditions) {
       continue;
     }
 
-    reached = flow != JUMP && flow != RETURN;
     line->before = regs;
-    if (flow == RETURN) {
-      continue;
-    }
-    if (flow == CALL) {
+    switch (flow) {
+    case NORMAL:
+      execute(&regs, line);
+      break;
+    case CALL:
       execute_call(&regs, call_for_line(line));
-      continue;
-    }
-    if (flow == INTERRUPT) {
+      break;
+    case INTERRUPT:
       regs = initial_registers;
-      continue;
-    }
-    if (flow == NORMAL && !execute(&regs, line)) {
-      reached = false;
-      continue;
-    }
-
-    bool conditional = flow == BXX || flow == JXX;
-    if (line->target) {
-      Registers target = regs;
-      if (!conditional || record_branch(&target, instructions[line->op].condition)) {
+      break;
+    case JUMP:
+    case RETURN:
+      if (line->target) {
+        changed |= merge_registers(line->target, &regs);
+      }
+      regs.conditions = 0;
+      break;
+    case BXX:
+    case JXX:
+      if (line->target) {
+        Registers target = regs;
+        record_branch(&target, instructions[line->op].condition);
         changed |= merge_registers(line->target, &target);
       }
-    }
-    if (conditional) {
-      reached = record_branch(&regs, ~instructions[line->op].condition);
+      record_branch(&regs, ~instructions[line->op].condition);
+      break;
+    case DIRECTIVE:
+      break;
     }
   }
   return changed;
