@@ -1104,7 +1104,7 @@ static void remove_instruction(Program *prog, Line *line)
 
 static const Call *call_for_line(const Line *line)
 {
-  if (line->mode == INDEXED || !*line->operand || *skip_symbol(line->operand)) {
+  if (!*line->operand || *skip_symbol(line->operand)) {
     return NULL;
   }
   const Call *call = find_call(line->operand);
@@ -1248,7 +1248,7 @@ static bool parse_imm8(const Line *line, ByteExpr *expr)
 
 static bool parse_imm16(const Line *line, WordExpr *expr)
 {
-  if (line->mode != IMMEDIATE || instructions[line->op].size[IMMEDIATE] != 3) {
+  if (line->mode != IMMEDIATE) {
     return false;
   }
   const char *end = parse_expr(line->operand + 1, expr);
@@ -1698,7 +1698,7 @@ static void record_word_arithmetic(Registers *regs, const Line *line)
 {
   const Line *prev = line->prev;
   bool add = line->op == OP_ADCA;
-  if (!prev || line->entry || is_register_barrier(prev)
+  if (!prev || is_register_barrier(prev)
       || prev->op != (add ? OP_ADDB : OP_SUBB)) {
     return;
   }
@@ -1974,7 +1974,7 @@ static AluResult byte_alu(const Registers *regs, Opcode op, ValueId lhs, ValueId
   const Instruction *ins = &instructions[op];
   Bits a = regs->values[lhs].bits;
   Bits b = regs->values[rhs].bits;
-  bool same = lhs && same_byte(regs, lhs, rhs);
+  bool same = same_byte(regs, lhs, rhs);
   int carry = 0;
   if (ins->read_mask & C) {
     carry = !(regs->conditions & ~CC_C) ? 1 : !(regs->conditions & CC_C) ? 0 : -1;
@@ -2114,7 +2114,7 @@ static void record_nz(Registers *regs)
     return;
   }
   Bits low = regs->values[z.low].bits;
-  if (low.set || (z.high && regs->values[z.high].bits.set)) {
+  if (low.set || regs->values[z.high].bits.set) {
     regs->conditions &= ~CC_Z;
   }
   if (low.clear == 255 && (!z.high || regs->values[z.high].bits.clear == 255)) {
@@ -2152,7 +2152,7 @@ static bool execute(Registers *regs, Line *line)
   if (!changes || ((line->op == OP_TSX || line->op == OP_TXS)
                    && x_is_sp_plus_1(regs))) {
     line->changes = 0;
-    return regs->conditions != 0;
+    return true;
   }
 
   Operand n_z = {0}, lhs = {0}, rhs = {0};
@@ -2167,7 +2167,6 @@ static bool execute(Registers *regs, Line *line)
     if (line->op == OP_LDS && !same_value(regs, rhs, operand_at(before, RSH))) {
       invalidate_sp(regs);
       invalidate_indexed(regs);
-      n_z = operand_at(regs, RSH);
     }
     break;
   case OP_STX:
@@ -2466,7 +2465,7 @@ static void mark_entries(Line *head)
 
   for (Line *line = head; line; line = line->next) {
     if (line->op == OP_LABEL && (indirect || !line->branch_count
-        || line->export_line || line->has_other_refs || !is_resolvable_label(line))) {
+        || line->export_line || line->has_other_refs)) {
       line->entry = true;
     }
     if (line->target && is_register_barrier(line)) {
@@ -2656,7 +2655,7 @@ static void execute_call(Registers *regs, const Call *call)
 
 static bool analyze_lines(Line *head)
 {
-  Registers regs = initial_registers;
+  Registers regs;
   bool reached = false;
   bool changed = false;
 
@@ -2691,7 +2690,6 @@ static bool analyze_lines(Line *head)
     }
     if (flow == CALL) {
       execute_call(&regs, call_for_line(line));
-      reached = regs.conditions != 0;
       continue;
     }
     if (flow == INTERRUPT) {
@@ -2965,7 +2963,7 @@ static bool fits_in_bytes(const Line *first, const Line *end, int limit)
       continue;
     }
     int size = instructions[p->op].size[p->mode];
-    if (!size || size > limit) {
+    if (size > limit) {
       return false;
     }
     limit -= size;
@@ -2989,11 +2987,11 @@ static bool remove_branches_to_next(Program *prog)
   Line *prev;
   for (Line *line = prog->tail; line; line = prev) {
     prev = line->prev;
-    if (!line->target || line->locked || line->unsupported
+    if (!line->target || line->locked
         || !strncmp(line->comment, ";@", 2)) {
       continue;
     }
-    for (Line *p = line->next; p && !p->locked && !p->unsupported
+    for (Line *p = line->next; p && !p->locked
          && (p->op == OP_NONE || p->op == OP_LABEL); p = p->next) {
       if (p == line->target) {
         remove_instruction(prog, line);
@@ -3007,7 +3005,7 @@ static bool remove_branches_to_next(Program *prog)
 
 static Line *jump_target(Line *label)
 {
-  for (Line *p = label; p && !p->locked && !p->unsupported; p = p->next) {
+  for (Line *p = label; p && !p->locked; p = p->next) {
     if (p->op != OP_NONE && p->op != OP_LABEL) {
       return p->op == OP_JMP ? p->target : NULL;
     }
@@ -3051,7 +3049,7 @@ static bool try_merge_branches(Program *prog, Line *second)
 {
   Line *first = second->prev;
   if (!second->target || !first || !first->target
-      || first->locked || first->unsupported
+      || first->locked
       || !strncmp(first->comment, ";@", 2) || !strncmp(second->comment, ";@", 2)) {
     return false;
   }
@@ -3139,7 +3137,7 @@ static bool simplify_branches(Program *prog)
 
   Line *next;
   for (Line *line = prog->head; line; line = next) {
-    if (line->locked || line->unsupported) {
+    if (line->locked) {
       next = line->next;
       continue;
     }
@@ -3213,7 +3211,7 @@ static void shorten_jumps(Program *prog)
   do {
     changed = false;
     for (Line *line = prog->head; line; line = line->next) {
-      if (line->op != OP_JMP || line->mode != EXTENDED || !line->target
+      if (line->op != OP_JMP || !line->target
           || is_register_barrier(line) || is_register_barrier(line->target)) {
         continue;
       }
@@ -3239,11 +3237,11 @@ static bool overwritten_store(const Line *line)
   int remaining = (1 << store.size) - 1;
   for (const Line *p = line->next; p; p = p->next) {
     const Instruction *ins = &instructions[p->op];
-    if (p->entry || p->op == OP_LABEL || is_register_barrier(p)
+    if (p->op == OP_LABEL || is_register_barrier(p)
         || ins->flow != NORMAL || (ins->write_mask & (X | S))) return false;
     if (p->mode == INHERENT || p->mode == IMMEDIATE) continue;
     MemoryRange range;
-    if (strpbrk(p->operand, ".*") || !parse_memory_range(p, &range)) return false;
+    if (!parse_memory_range(p, &range)) return false;
 
     bool store_only = p->op == OP_STAA || p->op == OP_STAB
         || p->op == OP_STX || p->op == OP_STS || p->op == OP_CLR;
@@ -3455,7 +3453,7 @@ static Line *find_movable_tsx(Line *head)
     if (label->op != OP_LABEL || label->entry || !label->before.conditions || is_register_barrier(label)) {
       continue;
     }
-    if (!label->prev || is_register_barrier(label->prev)) {
+    if (is_register_barrier(label->prev)) {
       continue;
     }
     Flow flow = instructions[label->prev->op].flow;
@@ -3489,7 +3487,7 @@ static Line *find_tsx_end(Line *tsx, int delta)
   bool indexed = false;
   for (Line *p = tsx->next; p; p = p->next) {
     const Instruction *ins = &instructions[p->op];
-    if (p->entry || p->op == OP_LABEL || is_register_barrier(p) || ins->flow != NORMAL) {
+    if (p->op == OP_LABEL || is_register_barrier(p) || ins->flow != NORMAL) {
       return NULL;
     }
     // STX and CPX read X itself, even in indexed mode.
@@ -3581,8 +3579,7 @@ static bool remove_stack_transfer(Program *prog)
     }
 
     Line *dst = push->prev;
-    if (dst && dst->op == src && !is_register_barrier(dst)
-        && !strpbrk(dst->operand, ".*")) {
+    if (dst && dst->op == src && !is_register_barrier(dst)) {
       dst->op = from_b ? OP_LDAA : OP_LDAB;
       remove_instruction(prog, push);
     } else {
@@ -3636,7 +3633,7 @@ static bool move_transfer(Program *prog)
           || (load->op == OP_LDAB && store->op == OP_STAB))) {
       continue;
     }
-    if (load->mode == IMMEDIATE || is_register_barrier(load) || is_register_barrier(store)) {
+    if (is_register_barrier(load) || is_register_barrier(store)) {
       continue;
     }
     MemoryRange from, to;
@@ -3674,7 +3671,7 @@ static bool move_transfer(Program *prog)
 static void simplify_immediate_zero(Program *prog)
 {
   for (Line *line = prog->head; line; line = line->next) {
-    if (is_register_barrier(line) || line->mode != IMMEDIATE) {
+    if (is_register_barrier(line)) {
       continue;
     }
     ByteExpr imm;
