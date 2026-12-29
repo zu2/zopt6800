@@ -2809,13 +2809,6 @@ static void mark_entries(Line *head)
   }
 }
 
-static bool merge_conditions(Conditions *dst, const Conditions *src)
-{
-  bool changed = (*src & ~*dst) != 0;
-  *dst |= *src;
-  return changed;
-}
-
 static bool merge_registers(Line *label, const Registers *src)
 {
   Registers *regs = &label->before;
@@ -2827,7 +2820,8 @@ static bool merge_registers(Line *label, const Registers *src)
     return true;
   }
   bool changed = merge_values(regs, src);
-  changed |= merge_conditions(&regs->conditions, &src->conditions);
+  changed |= (src->conditions & ~regs->conditions) != 0;
+  regs->conditions |= src->conditions;
   int cmp_flags = regs->cmp == src->cmp ? regs->cmp_flags & src->cmp_flags : 0;
   if (regs->cmp_flags != cmp_flags) {
     regs->cmp_flags = cmp_flags;
@@ -3003,28 +2997,20 @@ static bool record_compare(Registers *regs)
     AluResult low = sub8_value(value_of(regs, XL), &word[1], 0);
     lhs = mutable_value(regs, XH);
     rhs = word[0];
-    Bits a = flip_sign(lhs->bits);
-    Bits b = flip_sign(rhs.bits);
-    if ((a.clear & a.set) || (b.clear & b.set)) {
-      return false;
-    }
     // CPX: N/V compare XH, Z compares XH:XL.
-    Conditions lt = CC_N ^ CC_V;
-    Conditions le = lt | CC_Z;
-    if (!(known & lt) && !restrict_le(&b, &a, 0)) return false;
-    if ((!(known & ~lt) || (!(known & ~le) &&
-                           ((low.clear & Z) || !(known & CC_Z))))
-        && !restrict_le(&a, &b, 1)) return false;
-    if ((low.set & Z) && !(known & le) && !restrict_le(&b, &a, 1)) return false;
-    if (!(known & ~le) && !restrict_le(&a, &b, 0)) return false;
-    lhs->bits = flip_sign(a);
-    rhs.bits = flip_sign(b);
+    // Convert word Z to possible high-byte Z.
+    if (low.clear & Z) {
+      known = keep_conditions(known & ~CC_Z, ~Z);
+    } else if (!(low.set & Z)) {
+      known |= (known & ~CC_Z) << Z;
+    }
+    if (!known) return false;
     break;
   }
   default:
     return true;
   }
-  if (cmp->op != OP_CPX && !record_order(lhs, &rhs, known)) {
+  if (!record_order(lhs, &rhs, known)) {
     return false;
   }
   record_operand(regs, &rhs);
