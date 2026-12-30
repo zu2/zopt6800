@@ -1,3 +1,4 @@
 ;@call default in none out B
 ;@call save in X out none keeps A,B
 ;@call load in B out A
+;@call load_near in B out A

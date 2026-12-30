@@ -11,21 +11,18 @@
 	staa	b
 	inca
 	staa	f
-	tab
-	stab	c
-	decb
+	staa	c
+	ldab	#3
 	stab	d
-	tba
-	staa	e
-	deca
+	stab	e
+	ldaa	#2
 	rts
 
 Test2:
 	ldab	#127
 	stab	a
 	incb
-	tba
-	staa	b
+	stab	b
 	ldaa	#127
 	rts
 

@@ -76,22 +76,7 @@ typedef struct {
   int cmp_flags;
 } CpuState;
 
-static const CpuState initial_state = {
-  .a = 1, .b = 2, .x = 5, .sp = 8,
-  .values = (Value[]){
-    [1] = {.relation = {.base = BASE_UNKNOWN, .base_id = 1}},
-    [2] = {.relation = {.base = BASE_UNKNOWN, .base_id = 2}},
-    [3] = {.relation = {.base = BASE_UNKNOWN, .base_id = 3}},
-    [4] = {.relation = {.base = BASE_UNKNOWN, .base_id = 4}},
-    [5] = {.relation = {.base = BASE_UNKNOWN, .base_id = 5}, .high = 3, .low = 4},
-    [6] = {.relation = {.base = BASE_UNKNOWN, .base_id = 6}},
-    [7] = {.relation = {.base = BASE_UNKNOWN, .base_id = 7}},
-    [8] = {.relation = {.base = BASE_UNKNOWN, .base_id = 8}, .high = 6, .low = 7},
-  },
-  .nvalues = 8,
-  .last_base_id = 8,
-  .ccr = UINT64_MAX,
-};
+static CpuState initial_state;
 
 static void *checked_realloc(void *ptr, size_t size)
 {
@@ -116,19 +101,14 @@ static void free_state(CpuState *regs)
 static void copy_state(CpuState *dst, const CpuState *src)
 {
   CpuState copy = *src;
-  if (src->nvalues) {
-    size_t size = (src->nvalues + 1) * sizeof(Value);
-    copy.values = checked_realloc(NULL, size);
-    memcpy(copy.values, src->values, size);
-  } else {
-    copy.values = NULL;
-  }
-  if (src->nmemory) {
-    size_t size = src->nmemory * sizeof(MemoryByte);
-    copy.memory = checked_realloc(NULL, size);
+  assert(src->nvalues);
+  size_t size = (src->nvalues + 1) * sizeof(Value);
+  copy.values = checked_realloc(NULL, size);
+  memcpy(copy.values, src->values, size);
+  size = src->nmemory * sizeof(MemoryByte);
+  copy.memory = checked_realloc(NULL, size);
+  if (size) {
     memcpy(copy.memory, src->memory, size);
-  } else {
-    copy.memory = NULL;
   }
   free_state(dst);
   *dst = copy;
@@ -1465,6 +1445,16 @@ static ValueId word_from_expr(CpuState *regs, Expr relation)
   ValueId hi = make_byte(regs, (Value){.relation = projection(relation, true)});
   ValueId lo = make_byte(regs, (Value){.relation = projection(relation, false)});
   return make_word(regs, relation, hi, lo);
+}
+
+static void init_state(void)
+{
+  CpuState *regs = &initial_state;
+  regs->a = make_byte(regs, (Value){0});
+  regs->b = make_byte(regs, (Value){0});
+  regs->x = word_from_expr(regs, (Expr){0});
+  regs->sp = word_from_expr(regs, (Expr){0});
+  regs->ccr = UINT64_MAX;
 }
 
 static Expr rebase(Expr v, Expr from, Expr to)
@@ -2841,28 +2831,10 @@ static void execute_call(CpuState *regs, const CpuState *before, const Call *cal
   if (!(keeps & B)) {
     regs->b = make_byte(regs, (Value){0});
   }
-  if ((keeps & X) != X) {
-    ValueId hi = high_part(regs, regs->x);
-    if (!(keeps & XH)) {
-      hi = make_byte(regs, (Value){0});
-    }
-    ValueId lo = low_part(regs, regs->x);
-    if (!(keeps & XL)) {
-      lo = make_byte(regs, (Value){0});
-    }
-    regs->x = make_word(regs, (Expr){0}, hi, lo);
+  if (!(keeps & X)) {
+    regs->x = word_from_expr(regs, (Expr){0});
   }
-  if ((keeps & S) != S) {
-    ValueId hi = high_part(regs, regs->sp);
-    if (!(keeps & SH)) {
-      hi = make_byte(regs, (Value){0});
-    }
-    ValueId lo = low_part(regs, regs->sp);
-    if (!(keeps & SL)) {
-      lo = make_byte(regs, (Value){0});
-    }
-    regs->sp = make_word(regs, (Expr){0}, hi, lo);
-  }
+  regs->sp = word_from_expr(regs, (Expr){0});
   regs->nmemory = 0;
 }
 
@@ -2926,8 +2898,7 @@ static bool analyze_lines(Line *head)
       record_branch(&line->after, ~instructions[line->op].condition);
       break;
     case DIRECTIVE:
-      copy_state(&line->after, regs);
-      break;
+      abort();
     }
     regs = &line->after;
   }
@@ -2972,10 +2943,8 @@ static bool analyze_liveness_lines(Line *tail, int live_at_return)
     } else if (ins->flow == JUMP) {
       if (line->target) {
         live = line->target->live;
-      } else if (line->op == OP_JMP) {
-        live = live_at_call(line, live_at_return, unknown);
       } else {
-        live = unknown;
+        live = live_at_call(line, live_at_return, unknown);
       }
     } else if (ins->flow == BXX || ins->flow == JXX) {
       live |= line->target ? line->target->live : unknown;
@@ -3018,8 +2987,7 @@ static bool preserved(const CpuState *initial, const CpuState *regs, int reg)
     return !(regs->ccr & ~initial->ccr);
   }
   for (int r = A; r >= SL; r >>= 1) {
-    if ((reg & r) && (value_of(regs, r)->relation.base == BASE_UNKNOWN
-        || !same_expr(value_of(initial, r)->relation, value_of(regs, r)->relation))) {
+    if ((reg & r) && !same_expr(value_of(initial, r)->relation, value_of(regs, r)->relation)) {
       return false;
     }
   }
@@ -3047,9 +3015,6 @@ static bool lint_preserved(Line *head, Line *entry, const CpuState *initial, int
       return false;
     }
     if (flow == JUMP && !line->target) {
-      if (line->op != OP_JMP) {
-        return false;
-      }
       CpuState result = {0};
       execute_call(&result, regs, call_for_line(line));
       bool ok = preserved(initial, &result, reg);
@@ -3731,7 +3696,7 @@ static bool remove_x_adjustment(Program *prog)
     int live_changes = line->changes & line->live;
     if (!live_changes || (live_changes & ~X)
         || (instructions[line->op].write_mask & ~(X | CCR))
-        || !line->before->ccr || !optimizable_instruction(line)) {
+        || !optimizable_instruction(line)) {
       continue;
     }
     Expr before = value_at_const(line->before, line->before->x)->relation;
@@ -3841,15 +3806,14 @@ static bool move_transfer(Program *prog)
           || (load->op == OP_LDAB && store->op == OP_STAB))) {
       continue;
     }
-    if (is_register_barrier(load) || is_register_barrier(store)
+    if (!optimizable_instruction(load) || is_register_barrier(store)
         || !(load->changes & (A | B))
         || (store->live & (load->changes | store->changes))) {
       continue;
     }
     Expr addr;
     MemoryRange to;
-    if (!parse_location(load, load->before, &addr)
-        || !parse_memory_range(store, store->before, &to)) {
+    if (!parse_memory_range(store, store->before, &to)) {
       continue;
     }
 
@@ -3950,8 +3914,7 @@ static bool resolve_indexed_addresses(Program *prog)
     const Instruction *ins = &instructions[line->op];
     Expr addr;
     if (line->mode != INDEXED || ins->flow != NORMAL
-        || !ins->size[EXTENDED] || is_register_barrier(line)
-        || !line->before->ccr
+        || is_register_barrier(line)
         || !parse_location(line, line->before, &addr)
         || addr.base != BASE_SYMBOL) {
       continue;
@@ -4172,6 +4135,7 @@ static int parse_options(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+  init_state();
   int move_tsx_option = parse_options(argc, argv);
   for (int i = optind; i < argc; i++) {
     if (access(argv[i], R_OK) < 0) {

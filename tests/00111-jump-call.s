@@ -14,8 +14,9 @@ f2:
 	.export f3
 f3:
 	ldaa #6
-	bra load
+	bra load_near
 	.export f4
 f4:
 	ldaa #7
 	jmp 0,x
+load_near equ f1
