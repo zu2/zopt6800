@@ -1647,22 +1647,6 @@ static void restrict_value(CpuState *regs, ValueId id, Bits bits)
 
 // Word expressions and indexed addresses
 
-static bool get_x_sp_offset(const CpuState *regs, int *offset)
-{
-  if (!regs->x || !regs->sp) return false;
-  Expr x = value_at_const(regs, regs->x)->relation;
-  Expr sp = value_at_const(regs, regs->sp)->relation;
-  if (!same_base(x, sp)) return false;
-  *offset = (int16_t)(x.offset - sp.offset);
-  return true;
-}
-
-static bool x_is_sp_plus_1(const CpuState *regs)
-{
-  int offset;
-  return get_x_sp_offset(regs, &offset) && offset == 1;
-}
-
 static bool parse_location(const Line *line, const CpuState *regs, Expr *addr)
 {
   if (!parse_address(line, addr)) return false;
@@ -1690,6 +1674,18 @@ static bool stack_offset(Expr addr, const CpuState *regs, int *offset)
   if (!same_base(addr, sp)) return false;
   *offset = (int16_t)(addr.offset - sp.offset);
   return true;
+}
+
+static bool get_x_sp_offset(const CpuState *regs, int *offset)
+{
+  if (!regs->x || !regs->sp) return false;
+  return stack_offset(value_at_const(regs, regs->x)->relation, regs, offset);
+}
+
+static bool x_is_sp_plus_1(const CpuState *regs)
+{
+  int offset;
+  return get_x_sp_offset(regs, &offset) && offset == 1;
 }
 
 static bool is_stack_address(Expr addr, const CpuState *regs)
@@ -3784,19 +3780,20 @@ static bool remove_stack_transfer(Program *prog)
 }
 
 // STAB foo / ... / LDAB foo / STAB bar -> STAB foo / STAB bar / ...
-static Opcode transfer_store(const Line *load, const Line *p)
+static Opcode transfer_store(const Line *store, const Line *p)
 {
+  const CpuState *before = &p->after;
+  Expr value = value_of(store->before, instructions[store->op].read_mask)->relation;
   for (int reg = A; reg >= B; reg >>= 1) {
+    if (!same_expr(value_of(before, reg)->relation, value)) continue;
     CpuState regs = {0};
-    copy_state(&regs, &p->after);
-    Line replacement = {.op = reg == A ? OP_LDAA : OP_LDAB,
-                        .mode = load->mode, .operand = load->operand,
-                        .before = &p->after};
+    copy_state(&regs, before);
+    Line replacement = {.op = reg == A ? OP_STAA : OP_STAB,
+                        .mode = store->mode, .operand = store->operand,
+                        .before = before};
     execute(&regs, &replacement);
     free_state(&regs);
-    if (!(replacement.changes & (reg | p->live))) {
-      return reg == A ? OP_STAA : OP_STAB;
-    }
+    if (!(replacement.changes & p->live & CCR)) return replacement.op;
   }
   return INVALID_OPCODE;
 }
@@ -3814,9 +3811,10 @@ static bool move_transfer(Program *prog)
         || (store->live & (load->changes | store->changes))) {
       continue;
     }
-    MemoryRange from, to;
-    const CpuState *regs = load->before;
-    if (!parse_memory_range(load, regs, &from) || !parse_memory_range(store, regs, &to)) {
+    Expr addr;
+    MemoryRange to;
+    if (!parse_location(load, load->before, &addr)
+        || !parse_memory_range(store, store->before, &to)) {
       continue;
     }
 
@@ -3825,7 +3823,8 @@ static bool move_transfer(Program *prog)
           || instructions[p->op].flow != NORMAL) {
         break;
       }
-      Opcode op = transfer_store(load, p);
+      Opcode op = parse_location(store, &p->after, &addr) && same_expr(addr, to.addr)
+          ? transfer_store(store, p) : INVALID_OPCODE;
       if (op != INVALID_OPCODE) {
         store->op = op;
         unlink_line(prog, store);
@@ -3836,16 +3835,15 @@ static bool move_transfer(Program *prog)
         remove_instruction(prog, load);
         return true;
       }
-      if (p->changes & (X | S)) {
+      if (p->changes & S) {
         break;
       }
       if (p->mode == INHERENT || p->mode == IMMEDIATE) {
         continue;
       }
       MemoryRange range;
-      if (!parse_memory_range(p, regs, &range)
-          || ((p->changes & MEM) && may_overlap(range, from, regs))
-          || may_overlap(range, to, regs)) {
+      if (!parse_memory_range(p, p->before, &range)
+          || may_overlap(range, to, p->before)) {
         break;
       }
     }
