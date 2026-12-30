@@ -1499,6 +1499,17 @@ static WordExpr resolve_address(WordExpr addr, const Registers *regs)
     x.value += addr.value;
     return x;
   }
+  int offset;
+  if (addr.base == BASE_X && get_x_sp_offset(regs, &offset)) {
+    addr.base = BASE_SP;
+    addr.value += offset;
+  }
+  if (addr.base == BASE_SP
+      && get_word_expr(value_of(regs, SH), value_of(regs, SL), &x)
+      && (x.base == BASE_NONE || x.base == BASE_SYMBOL)) {
+    x.value += addr.value;
+    return x;
+  }
   return addr;
 }
 
@@ -1509,7 +1520,8 @@ static bool parse_location(const Line *line, WordExpr *addr)
   }
   WordExpr resolved = resolve_address(*addr, line->before);
   // Leave numeric absolute addresses alone.
-  return resolved.base == BASE_X || resolved.base == BASE_SYMBOL;
+  return resolved.base == BASE_X || resolved.base == BASE_SP
+      || resolved.base == BASE_SYMBOL;
 }
 
 static bool parse_memory_range(const Line *line, MemoryRange *range)
@@ -1522,11 +1534,9 @@ static bool parse_memory_range(const Line *line, MemoryRange *range)
   return true;
 }
 
-static bool is_stack_address(WordExpr addr, const Registers *regs)
+static bool is_stack_address(WordExpr addr)
 {
-  int offset;
-  return addr.base == BASE_X && get_x_sp_offset(regs, &offset)
-      && (int16_t)(offset + addr.value) >= 1;
+  return addr.base == BASE_SP && (int16_t)addr.value >= 1;
 }
 
 static bool may_overlap(MemoryRange first, MemoryRange second, const Registers *regs)
@@ -1539,8 +1549,8 @@ static bool may_overlap(MemoryRange first, MemoryRange second, const Registers *
         || (uint16_t)(a.value - b.value) < second.size;
   }
 
-  if ((a.base == BASE_SYMBOL && is_stack_address(b, regs))
-      || (b.base == BASE_SYMBOL && is_stack_address(a, regs))) {
+  if ((a.base == BASE_SYMBOL && is_stack_address(b))
+      || (b.base == BASE_SYMBOL && is_stack_address(a))) {
     return false;
   }
 
@@ -1564,11 +1574,30 @@ static int find_location(const Registers *regs, WordExpr addr)
   return -1;
 }
 
+static bool stack_offset(WordExpr addr, const Registers *regs, int *offset)
+{
+  if (addr.base == BASE_SP) {
+    *offset = (int16_t)addr.value;
+    return true;
+  }
+  if (addr.base == BASE_X && get_x_sp_offset(regs, offset)) {
+    *offset = (int16_t)(*offset + addr.value);
+    return true;
+  }
+  WordExpr sp;
+  if (addr.base == BASE_SYMBOL
+      && get_word_expr(value_of(regs, SH), value_of(regs, SL), &sp)
+      && same_word_base(addr, sp)) {
+    *offset = (int16_t)(addr.value - sp.value);
+    return true;
+  }
+  return false;
+}
+
 static void add_location(Registers *regs, WordExpr addr, ValueId value)
 {
   int offset;
-  if (addr.base == BASE_X && get_x_sp_offset(regs, &offset)
-      && (int16_t)(offset + addr.value) < 1) {
+  if (stack_offset(addr, regs, &offset) && offset < 1) {
     return;
   }
   if (regs->nmemory < MAX_MEMORY) {
@@ -1634,28 +1663,19 @@ static void invalidate_indexed(Registers *regs)
 
 static void release_stack(Registers *regs)
 {
-  int offset;
-  if (!get_x_sp_offset(regs, &offset)) {
-    invalidate_indexed(regs);
-    return;
-  }
   unsigned n = 0;
   for (unsigned i = 0; i < regs->nmemory; i++) {
     Memory m = regs->memory[i];
-    if (m.addr.base != BASE_X || (int16_t)(offset + m.addr.value) > 1) {
+    int offset;
+    if (stack_offset(m.addr, regs, &offset) ? offset > 1 : m.addr.base != BASE_X) {
       regs->memory[n++] = m;
     }
   }
   regs->nmemory = n;
 }
 
-static bool store_memory(Registers *regs, const Line *line, Operand value)
+static bool store_range(Registers *regs, MemoryRange store, Operand value)
 {
-  MemoryRange store;
-  if (!parse_memory_range(line, &store)) {
-    regs->nmemory = 0;
-    return true;
-  }
   int low = find_location(regs, store.size == 2 ? next_byte(store.addr) : store.addr);
   int high = store.size == 2 ? find_location(regs, store.addr) : -1;
   if (low >= 0 && same_byte(regs, regs->memory[low].value, value.low)
@@ -1665,7 +1685,7 @@ static bool store_memory(Registers *regs, const Line *line, Operand value)
   unsigned n = 0;
   for (unsigned i = 0; i < regs->nmemory; i++) {
     Memory m = regs->memory[i];
-    if (!may_overlap(store, (MemoryRange){m.addr, 1}, line->before)) {
+    if (!may_overlap(store, (MemoryRange){m.addr, 1}, regs)) {
       regs->memory[n++] = m;
     }
   }
@@ -1675,6 +1695,16 @@ static bool store_memory(Registers *regs, const Line *line, Operand value)
   }
   add_location(regs, store.size == 2 ? next_byte(store.addr) : store.addr, value.low);
   return true;
+}
+
+static bool store_memory(Registers *regs, const Line *line, Operand value)
+{
+  MemoryRange store;
+  if (!parse_memory_range(line, &store)) {
+    regs->nmemory = 0;
+    return true;
+  }
+  return store_range(regs, store, value);
 }
 
 static void record_word_expr(Registers *regs, unsigned high, WordExpr word)
@@ -1744,11 +1774,29 @@ static void adjust_sp(Registers *regs, int delta)
       v->expr.word.value += delta;
     }
   }
+  for (unsigned i = 0; i < regs->nmemory; i++) {
+    if (regs->memory[i].addr.base == BASE_SP) {
+      regs->memory[i].addr.value += delta;
+    }
+  }
 }
 
 // LDS and TXS replace SP. Discard expressions based on the old SP.
-static void invalidate_sp(Registers *regs)
+static void invalidate_sp(Registers *regs, const Registers *before)
 {
+  unsigned n = 0;
+  for (unsigned i = 0; i < regs->nmemory; i++) {
+    Memory m = regs->memory[i];
+    int offset;
+    if (m.addr.base == BASE_SP
+        || (m.addr.base == BASE_SYMBOL
+            && (stack_offset(m.addr, before, &offset)
+                || (stack_offset(m.addr, regs, &offset) && offset < 1)))) {
+      continue;
+    }
+    regs->memory[n++] = m;
+  }
+  regs->nmemory = n;
   for (unsigned i = 1; i <= regs->nvalues; i++) {
     Value *v = &regs->values[i];
     if (v->expr.word.base == BASE_SP) {
@@ -2175,8 +2223,8 @@ static void execute(Registers *regs, Line *line)
     break;
   case OP_TXS: {
     Operand sp = word_step(regs, operand_at(regs, RXH), false);
-    invalidate_sp(regs);
     set_operand(regs, RSH, sp);
+    invalidate_sp(regs, before);
     Value *h = &regs->values[regs->refs[RXH]];
     Value *l = &regs->values[regs->refs[RXL]];
     // One Value cannot hold both HIGH and LOW expressions.
@@ -2206,18 +2254,30 @@ static void execute(Registers *regs, Line *line)
     Operand sp = word_step(regs, operand_at(regs, RSH), false);
     adjust_sp(regs, 1);
     set_operand(regs, RSH, sp);
+    if (line->op != OP_DES) {
+      WordExpr addr = {.base = BASE_SP, .value = 1};
+      ValueId id = regs->refs[line->op == OP_PSHA ? RA : RB];
+      if (resolve_address(addr, regs).base == BASE_NONE) {
+        regs->nmemory = 0;
+      } else {
+        store_range(regs, (MemoryRange){addr, 1}, (Operand){0, id});
+      }
+    }
     break;
   }
   case OP_INS:
   case OP_PULA:
   case OP_PULB: {
+    if (line->op != OP_INS) {
+      WordExpr addr = {.base = BASE_SP, .value = 1};
+      regs->refs[line->op == OP_PULA ? RA : RB] =
+          resolve_address(addr, regs).base == BASE_NONE
+          ? new_value(regs, (Value){0}) : read_location(regs, addr);
+    }
     release_stack(regs);
     Operand sp = word_step(regs, operand_at(regs, RSH), true);
     adjust_sp(regs, -1);
     set_operand(regs, RSH, sp);
-    if (line->op != OP_INS) {
-      regs->refs[line->op == OP_PULA ? RA : RB] = new_value(regs, (Value){0});
-    }
     break;
   }
   case OP_CPX:
@@ -2278,7 +2338,7 @@ static void execute(Registers *regs, Line *line)
     }
   }
   if (line->op == OP_LDS && (changes & S)) {
-    invalidate_sp(regs);
+    invalidate_sp(regs, before);
     invalidate_indexed(regs);
   } else if (changes & X) {
     invalidate_indexed(regs);
@@ -2628,7 +2688,7 @@ static void execute_call(Registers *regs, const Call *call)
     }
   }
   regs->nmemory = 0;
-  invalidate_sp(regs);
+  invalidate_sp(regs, regs);
   compact_values(regs);
 }
 
@@ -3726,6 +3786,8 @@ static void dump_register_state(const Line *line)
         WordExpr loc = regs->memory[j].addr;
         if (loc.base == BASE_X) {
           printf("|%s=[%u,x]", name, (unsigned)loc.value);
+        } else if (loc.base == BASE_SP) {
+          printf("|%s=[%d,sp]", name, (int16_t)loc.value);
         } else {
           printf("|%s=[%.*s", name, (int)loc.len, loc.symbol);
           if (loc.value) {

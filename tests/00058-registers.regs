@@ -14,8 +14,8 @@
 14|stab|_p+1|A=10|A=[_bar]|B=[_p+1]|XH=[_p]|XL=[_p+1]
 15|txs||A=10|A=[_bar]|B=[_p+1]|XH=[_p]|XL=[_p+1]
 16|psha||A=10|A=[_bar]|B=[_p+1]|XH=[_p]|XL=[_p+1]|X=SP+1
-17|pulb||A=10|A=[_bar]|B=[_p+1]|XH=[_p]|XL=[_p+1]|X=SP+2
-18|jsr|_f|A=10|A=[_bar]|XH=[_p]|XL=[_p+1]|X=SP+1
+17|pulb||A=10|A=[1,sp]|A=[_bar]|B=[_p+1]|XH=[_p]|XL=[_p+1]|X=SP+2
+18|jsr|_f|A=10|A=[_bar]|B=10|B=[_bar]|XH=[_p]|XL=[_p+1]|A=B|X=SP+1
 19|rts|
 20||
 21|ldaa|_m
