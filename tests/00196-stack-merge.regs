@@ -14,7 +14,7 @@
 14|ldab|#9|A=7
 15|psha||A=7|B=9
 16|tsx||A=7|A=[1,sp]|B=9
-17|stab|0,x|A=7|A=[1,sp]|B=9|X=SP+1
+17|stab|0,x|A=7|A=[0,x]|B=9|X=SP+1
 18|pula||A=7|B=9|B=[0,x]|X=SP+1
 19|nop||A=9|B=9|A=B|X=SP+0
 20|rts||A=9|B=9|A=B|X=SP+0
@@ -121,7 +121,7 @@
 118|ldaa|#7
 119|ldab|#9|A=7
 120|psha||A=7|B=9
-121|stab|buf|A=7|A=[1,sp]|B=9
+121|stab|buf|A=7|A=[buf]|B=9
 122|ins||A=7|B=9|B=[buf]
 123|des||A=7|B=9
 124|pula||A=7|B=9

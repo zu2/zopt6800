@@ -9,10 +9,10 @@
 9|ins||XH=[0,x]|XL=[1,x]|X=SP+1
 10|stx|255,x|XL=[1,x]|SL=[1,x]|X=SP+0
 11|ldx|0,x|XH=[255,x]|XL=[256,x]|XL=[1,x]|SH=[255,x]|SL=[256,x]|SL=[1,x]|X=SP+0
-12|nop|
-13|cpx|3,x
-14|bne|L3
-15|staa|3,x|XH=[3,x]|XL=[4,x]|SL=[4,x]
+12|nop||XL=[256,sp]|XL=[1,sp]|SH=[255,sp]|SL=[256,sp]|SL=[1,sp]
+13|cpx|3,x|XL=[256,sp]|XL=[1,sp]|SH=[255,sp]|SL=[256,sp]|SL=[1,sp]
+14|bne|L3|XL=[256,sp]|XL=[1,sp]|SH=[255,sp]|SL=[256,sp]|SL=[1,sp]
+15|staa|3,x|XH=[3,x]|XL=[4,x]|XL=[256,sp]|XL=[1,sp]|SH=[255,sp]|SL=[4,x]|SL=[256,sp]|SL=[1,sp]
 16|nop||A=[3,x]|XL=[4,x]|SL=[4,x]
 17||
 18|rts|

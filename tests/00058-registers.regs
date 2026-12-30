@@ -10,9 +10,9 @@
 10|ldab|3,x|A=10|A=[_bar]|B=11|B=[_foo]|X=SP+1
 11|ins||A=10|A=[_bar]|B=[3,x]|X=SP+1
 12|ldx|2,x|A=10|A=[_bar]|B=[3,x]|X=SP+0
-13|stx|_p|A=10|A=[_bar]
-14|stab|_p+1|A=10|A=[_bar]|B=[_p+1]|XH=[_p]|XL=[_p+1]
-15|txs||A=10|A=[_bar]|B=[_p+1]|XH=[_p]|XL=[_p+1]
+13|stx|_p|A=10|A=[_bar]|B=[3,sp]|XH=[2,sp]|XL=[3,sp]
+14|stab|_p+1|A=10|A=[_bar]|B=[_p+1]|B=[3,sp]|XH=[_p]|XH=[2,sp]|XL=[_p+1]|XL=[3,sp]
+15|txs||A=10|A=[_bar]|B=[_p+1]|B=[3,sp]|XH=[_p]|XH=[2,sp]|XL=[_p+1]|XL=[3,sp]
 16|psha||A=10|A=[_bar]|B=[_p+1]|XH=[_p]|XL=[_p+1]|X=SP+1
 17|pulb||A=10|A=[1,sp]|A=[_bar]|B=[_p+1]|XH=[_p]|XL=[_p+1]|X=SP+2
 18|jsr|_f|A=10|A=[_bar]|B=10|B=[_bar]|XH=[_p]|XL=[_p+1]|A=B|X=SP+1

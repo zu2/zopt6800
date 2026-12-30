@@ -137,9 +137,6 @@ Test18:
 	; CPX: different expressions.
 Test19:
 	ldx	#symbol
-	cpx	#symbol+1
-	jne	unknown
-	rts
 
 
 unknown:
