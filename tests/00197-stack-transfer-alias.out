@@ -75,5 +75,5 @@ Test8:
 Test9:
 	ldx	#buf
 	tba
-	ldab	0,x
+	ldab	buf
 	rts

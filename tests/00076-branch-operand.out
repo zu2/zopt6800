@@ -21,7 +21,7 @@ L2:
 Test3:
 	cpx	#buf
 	bne	L3
-	ldab	0,x
+	ldab	buf
 L3:
 	rts
 

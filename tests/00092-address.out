@@ -9,13 +9,13 @@
 
 	.code
 	ldx	#_a-1
-	staa	1,x
+	staa	_a
 	tab
 	clra
 
 	.code
 	ldx	#_a+2
-	staa	3,x
+	staa	_a+5
 	adcb	#2
 	staa	_a+6
 	clrb

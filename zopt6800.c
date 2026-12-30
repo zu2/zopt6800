@@ -860,6 +860,9 @@ static void resolve_reference(Line *line, Line *label)
     line->target = label;
     label->branch_count++;
   } else {
+    if (flow == CALL) {
+      line->target = label;
+    }
     label->has_other_refs = true;
   }
 }
@@ -2372,21 +2375,19 @@ static void execute(CpuState *regs, Line *line)
     break;
   }
   case OP_DES:
+    regs->sp = word_step(regs, regs->sp, false);
+    break;
   case OP_PSHA:
   case OP_PSHB: {
-    if (line->op != OP_DES) {
-      Expr addr = value_at_const(regs, regs->sp)->relation;
-      ValueId id = (line->op == OP_PSHA ? regs->a : regs->b);
-      if (addr.base == BASE_CONST) {
-        regs->nmemory = 0;
-      } else {
-        // The pushed byte becomes active after SP decreases.
-        regs->sp = word_step(regs, regs->sp, false);
-        store_range(regs, (MemoryRange){addr, 1}, id);
-        break;
-      }
-    }
+    Expr addr = value_at_const(regs, regs->sp)->relation;
+    ValueId value = line->op == OP_PSHA ? regs->a : regs->b;
+    // The pushed byte becomes active after SP decreases.
     regs->sp = word_step(regs, regs->sp, false);
+    if (addr.base == BASE_CONST) {
+      regs->nmemory = 0;
+    } else {
+      store_range(regs, (MemoryRange){addr, 1}, value);
+    }
     break;
   }
   case OP_INS:
@@ -3141,11 +3142,24 @@ static bool fits_in_bytes(const Line *first, const Line *end, int limit)
   return true;
 }
 
-static bool is_branch_in_range(const Line *line)
+static bool is_branch_in_range(const Line *from, const Line *to)
 {
-  // A backward displacement includes the two bytes of BRA itself.
-  return fits_in_bytes(line->next, line->target, 127)
-      || fits_in_bytes(line->target, line, 126);
+  if (!to) return false;
+
+  // A backward displacement includes the two bytes of the branch itself.
+  return fits_in_bytes(from->next, to, 127)
+      || fits_in_bytes(to, from, 126);
+}
+
+static bool short_branches_in_range(const Program *prog)
+{
+  for (const Line *line = prog->head; line; line = line->next) {
+    if (line->mode == RELATIVE && instructions[line->op].flow != JXX
+        && !is_branch_in_range(line, line->target)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 // Branch simplification
@@ -3157,7 +3171,8 @@ static bool remove_branches_to_next(Program *prog)
   Line *prev;
   for (Line *line = prog->tail; line; line = prev) {
     prev = line->prev;
-    if (!line->target || is_register_barrier(line)) {
+    if (!line->target || is_register_barrier(line)
+        || instructions[line->op].flow == CALL) {
       continue;
     }
     for (Line *p = line->next; p && !p->locked
@@ -3174,15 +3189,15 @@ static bool remove_branches_to_next(Program *prog)
 
 static Line *jump_target(Line *label)
 {
-  for (Line *p = label; p && !p->locked; p = p->next) {
+  for (Line *p = label; p && !is_register_barrier(p); p = p->next) {
     if (p->op != OP_NONE && p->op != OP_LABEL) {
-      return p->op == OP_JMP ? p->target : NULL;
+      return instructions[p->op].flow == JUMP ? p->target : NULL;
     }
   }
   return NULL;
 }
 
-// JMP L1 / ... / L1: JMP L2 -> JMP L2
+// Bxx L1 / ... / L1: BRA L2 -> Bxx L2
 static Line *follow_jumps(Line *label)
 {
   Line *fast = label;
@@ -3201,15 +3216,23 @@ static bool resolve_jump_chains(Program *prog)
 {
   bool changed = false;
   for (Line *line = prog->head; line; line = line->next) {
-    if (line->locked || line->op != OP_JMP || !line->target) {
+    Flow flow = instructions[line->op].flow;
+    if (is_register_barrier(line) || !line->target || flow == CALL) {
       continue;
     }
     Line *dest = follow_jumps(line->target);
-    if (dest && dest != line->target) {
-      line->operand = dest->label;
-      line->target = dest;
-      changed = true;
+    if (!dest || dest == line->target) {
+      continue;
     }
+    if (line->mode == RELATIVE && !is_branch_in_range(line, dest)) {
+      continue;
+    }
+    if (flow == JXX) {
+      line->op = branch_opcode(instructions[line->op].condition);
+    }
+    line->operand = dest->label;
+    line->target = dest;
+    changed = true;
   }
   return changed;
 }
@@ -3218,7 +3241,8 @@ static bool try_merge_branches(Program *prog, Line *second)
 {
   Line *first = second->prev;
   if (!second->target || !first || !first->target
-      || is_register_barrier(first) || is_register_barrier(second)) {
+      || is_register_barrier(first) || is_register_barrier(second)
+      || instructions[second->op].flow == CALL) {
     return false;
   }
   Flow flow = instructions[first->op].flow;
@@ -3226,7 +3250,7 @@ static bool try_merge_branches(Program *prog, Line *second)
     return false;
   }
 
-  bool long_form = instructions[second->op].flow == JXX || second->op == OP_JMP;
+  bool long_form = instructions[second->op].long_op == second->op;
   Conditions p = instructions[first->op].condition;
   Conditions q = instructions[second->op].condition;
   Conditions condition;
@@ -3334,6 +3358,13 @@ static bool simplify_known_branches(Program *prog)
     if (op == line->op) {
       continue;
     }
+    // Jxx may have been assembled as a two-byte branch.
+    if (op == OP_JMP && !short_branches_in_range(prog)) {
+      if (!is_branch_in_range(line, line->target)) {
+        continue;
+      }
+      op = OP_BRA;
+    }
     if (op == OP_NONE) {
       remove_instruction(prog, line);
     } else {
@@ -3367,23 +3398,21 @@ static bool remove_unused_labels(Program *prog)
 }
 
 // JMP -> BRA
-static void shorten_jumps(Program *prog)
+static bool shorten_jumps(Program *prog)
 {
-  bool changed;
-  do {
-    changed = false;
-    for (Line *line = prog->head; line; line = line->next) {
-      if (line->op != OP_JMP || !line->target
-          || is_register_barrier(line) || is_register_barrier(line->target)) {
-        continue;
-      }
-      if (is_branch_in_range(line)) {
-        line->op = OP_BRA;
-        line->mode = RELATIVE;
-        changed = true;
-      }
+  bool changed = false;
+  for (Line *line = prog->head; line; line = line->next) {
+    if (line->op != OP_JMP || !line->target
+        || is_register_barrier(line) || is_register_barrier(line->target)) {
+      continue;
     }
-  } while (changed);
+    if (is_branch_in_range(line, line->target)) {
+      line->op = OP_BRA;
+      line->mode = RELATIVE;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 // Redundant instructions
@@ -3613,7 +3642,7 @@ static bool remove_redundant_instructions(Program *prog)
 // TSX
 
 // L: TSX -> TSX / L:
-static bool can_move_tsx(const Line *label)
+static bool can_move_tsx(const Program *prog, const Line *label)
 {
   // Forward branches
   for (const Line *p = label->prev; p; p = p->prev) {
@@ -3624,8 +3653,11 @@ static bool can_move_tsx(const Line *label)
       return false;
     }
     // Moving TSX adds one byte to the forward displacement.
-    if (p->op != OP_JMP && instructions[p->op].flow != JXX
-        && !fits_in_bytes(p->next, label, 126)) {
+    if (instructions[p->op].flow == JXX) {
+      if (!short_branches_in_range(prog)) {
+        return false;
+      }
+    } else if (p->mode == RELATIVE && !fits_in_bytes(p->next, label, 126)) {
       return false;
     }
   }
@@ -3651,7 +3683,7 @@ static bool move_tsx_before_label(Program *prog)
     }
     Line *prev = label->prev;
     if (!prev || is_register_barrier(prev) || !prev->after.ccr
-        || !can_move_tsx(label)) {
+        || !can_move_tsx(prog, label)) {
       continue;
     }
     unlink_line(prog, tsx);
@@ -3664,9 +3696,9 @@ static bool move_tsx_before_label(Program *prog)
   return false;
 }
 
-static Line *find_tsx_end(Line *tsx, int delta)
+static Line *find_x_adjustment_end(Line *line, int delta)
 {
-  for (Line *p = tsx->next; p; p = p->next) {
+  for (Line *p = line->next; p; p = p->next) {
     const Instruction *ins = &instructions[p->op];
     if (p->op == OP_LABEL || is_register_barrier(p) || ins->flow != NORMAL) {
       return NULL;
@@ -3692,24 +3724,27 @@ static Line *find_tsx_end(Line *tsx, int delta)
   return NULL;
 }
 
-// INS / TSX / LDX 0,X -> INS / LDX 1,X
-static bool remove_tsx(Program *prog)
+// INX / LDAB 0,X / LDX #foo -> LDAB 1,X / LDX #foo
+static bool remove_x_adjustment(Program *prog)
 {
-  for (Line *tsx = prog->head; tsx; tsx = tsx->next) {
-    int offset;
-    if (tsx->op != OP_TSX || is_register_barrier(tsx)
-        || !(tsx->live & X)
-        || !get_x_sp_offset(tsx->before, &offset) || offset == 1) {
+  for (Line *line = prog->head; line; line = line->next) {
+    int live_changes = line->changes & line->live;
+    if (!live_changes || (live_changes & ~X)
+        || (instructions[line->op].write_mask & ~(X | CCR))
+        || !line->before->ccr || !optimizable_instruction(line)) {
       continue;
     }
-    int delta = 1 - offset;
-    Line *end = find_tsx_end(tsx, delta);
+    Expr before = value_at_const(line->before, line->before->x)->relation;
+    Expr after = value_at_const(&line->after, line->after.x)->relation;
+    if (!same_base(before, after)) continue;
+    int delta = (int16_t)(after.offset - before.offset);
+    Line *end = find_x_adjustment_end(line, delta);
     if (!end) {
       continue;
     }
 
-    // The difference between the two X values stays fixed even if SP moves.
-    for (Line *p = tsx->next; p != end->next; p = p->next) {
+    // Absorb the X adjustment into the indexed operands.
+    for (Line *p = line->next; p != end->next; p = p->next) {
       if (p->mode != INDEXED) {
         continue;
       }
@@ -3725,7 +3760,7 @@ static bool remove_tsx(Program *prog)
         exit(1);
       }
     }
-    remove_instruction(prog, tsx);
+    remove_instruction(prog, line);
     return true;
   }
   return false;
@@ -3907,6 +3942,43 @@ static bool shorten_instructions(Program *prog)
   return apply_replacements(prog);
 }
 
+// LDX #foo / LDAB 1,X -> LDAB foo+1
+static bool resolve_indexed_addresses(Program *prog)
+{
+  bool changed = false;
+  for (Line *line = prog->head; line; line = line->next) {
+    const Instruction *ins = &instructions[line->op];
+    Expr addr;
+    if (line->mode != INDEXED || ins->flow != NORMAL
+        || !ins->size[EXTENDED] || is_register_barrier(line)
+        || !line->before->ccr
+        || !parse_location(line, line->before, &addr)
+        || addr.base != BASE_SYMBOL) {
+      continue;
+    }
+
+    line->mode = EXTENDED;
+    if (!short_branches_in_range(prog)) {
+      line->mode = INDEXED;
+      continue;
+    }
+
+    char *operand = malloc(addr.len + 16);
+    if (!operand) {
+      perror("malloc");
+      exit(1);
+    }
+    memcpy(operand, addr.symbol, addr.len);
+    operand[addr.len] = '\0';
+    if (addr.offset) {
+      snprintf(operand + addr.len, 16, "%+d", (int16_t)addr.offset);
+    }
+    line->operand = operand;
+    changed = true;
+  }
+  return changed;
+}
+
 // Optimization
 
 static void optimize(Program *prog)
@@ -3936,6 +4008,10 @@ static void optimize(Program *prog)
       continue;
     }
 
+    if (resolve_indexed_addresses(prog)) {
+      continue;
+    }
+
     if (move_tsx && move_tsx_before_label(prog)) {
       continue;
     }
@@ -3947,7 +4023,7 @@ static void optimize(Program *prog)
     if (move_transfer(prog)) {
       continue;
     }
-    if (remove_tsx(prog)) {
+    if (remove_x_adjustment(prog)) {
       continue;
     }
     if (remove_redundant_instructions(prog)) {
@@ -3956,11 +4032,11 @@ static void optimize(Program *prog)
     if (shorten_instructions(prog)) {
       continue;
     }
+    if (shorten_jumps(prog)) {
+      continue;
+    }
     break;
   }
-
-  // Shorten jumps after all other transformations.
-  shorten_jumps(prog);
 }
 
 // Output

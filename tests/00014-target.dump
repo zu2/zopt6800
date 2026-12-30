@@ -9,8 +9,8 @@
 6|value|.equ|1||.equ
 7||.export|value||.export
 8||jmp|value||jmp|ext|3|3|||jump
-9||jsr|L1||jsr|ext|3|9|S|S|call
-10||bsr|L1||bsr|rel|2|8|S|S|call
+9||jsr|L1||jsr|ext|3|9|S|S|call|target=2:L1
+10||bsr|L1||bsr|rel|2|8|S|S|call|target=2:L1
 11||jmp|L1,x||jmp|idx|2|4|X||jump
 12||jmp|L1+1||jmp|ext|3|3|||jump
 13||jmp|external||jmp|ext|3|3|||jump

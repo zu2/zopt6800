@@ -148,7 +148,7 @@
 133||cpx|12,x||cpx|idx|2|6|X|NZV|normal
 134||cpx|4096||cpx|ext|3|5|X|NZV|normal
 135|L90||||referenced
-135||bsr|L90||bsr|rel|2|8|S|S|call
+135||bsr|L90||bsr|rel|2|8|S|S|call|target=135:L90
 136||lds|#1||lds|imm|3|3||SNZV|normal
 137||lds|@12||lds|dir|2|4||SNZV|normal
 138||lds|12,x||lds|idx|2|6|X|SNZV|normal

@@ -1,8 +1,8 @@
 1||bra|L1||bra|rel|2|4|||jump|target=17:L1
 2||jne|L1||jne|rel|5|4/7|Z||jxx|jeq|target=17:L1
 3||jmp|L1||jmp|ext|3|3|||jump|target=17:L1
-4||jsr|Func||jsr|ext|3|9|S|S|call
-5||bsr|Sub||bsr|rel|2|8|S|S|call
+4||jsr|Func||jsr|ext|3|9|S|S|call|target=17:Func
+5||bsr|Sub||bsr|rel|2|8|S|S|call|target=17:Sub
 6||ldx|#Table||ldx|imm|3|3||XNZV|normal
 7||ldab|#<Lo||ldab|imm|2|2||BNZV|normal
 8||ldaa|#>Hi||ldaa|imm|2|2||ANZV|normal

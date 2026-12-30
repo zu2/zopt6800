@@ -66,7 +66,7 @@ Test7:
 	; C = 1: JCS -> JMP
 Test8:
 	sec
-	jmp	L8
+	jcs	L8
 	.ds	128
 L8:
 	rts

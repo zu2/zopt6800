@@ -3,7 +3,7 @@
 	nop
 	jlt	End
 	nop
-	jmp	End
+	jhi	End
 	.byte	0
 C:
 	nop

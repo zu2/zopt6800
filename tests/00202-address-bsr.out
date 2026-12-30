@@ -1,0 +1,7 @@
+	; BSR target resolved.
+	ldx	#buf
+	stab	buf
+	bsr	sub
+	rts
+sub:
+	rts

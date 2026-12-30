@@ -1,0 +1,55 @@
+	.export	Start
+	.export	Pad
+	.export	End
+	.export	buf
+Start:
+	bne	End
+	ldx	#buf
+	stab	buf
+	bra	End
+Pad:
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	inc	1000
+	nop
+	nop
+End:
+	rts
+buf:
+	.byte	0

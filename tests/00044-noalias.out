@@ -47,12 +47,12 @@ L1:
 	.code
 	ldx	#_a+1
 	stab	_a+3
-	staa	1,x
+	staa	_a+2
 	clra
 
 	.code
 	ldx	#_a+1
-	staa	2,x
+	staa	_a+3
 	tab
 	clra
 

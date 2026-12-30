@@ -20,7 +20,7 @@ Test2:
 	beq	live
 	suba	#11
 	andb	#2
-	jne	fork
+	bne	dead
 	cmpa	#3
 	bne	external
 	clra
@@ -34,8 +34,6 @@ entry:
 	beq	dead
 	suba	port
 	rts
-fork:
-	bra	dead
 live:
 	staa	buf
 	bra	entry

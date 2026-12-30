@@ -1,8 +1,7 @@
-	inx
-	ldab	0,x
+	ldab	1,x
 	pshb
 
-	ldx	0,x
+	ldx	1,x
 	ldx	0,x
 
 	stx	0,x

@@ -1,0 +1,32 @@
+	.export	Start
+	.export	Hop
+	.export	Pad
+	.export	End
+	.export	Call
+	.export	Sub
+	.export	A
+	.export	B
+	.export	Pad2
+
+Start:
+	bls	End
+	rts
+Hop:
+	bra	End
+Pad:
+	nop
+End:
+	rts
+
+Call:
+	beq	Sub
+	bsr	Sub
+Sub:
+	rts
+
+A:
+	bra	B
+Pad2:
+	nop
+B:
+	bra	A

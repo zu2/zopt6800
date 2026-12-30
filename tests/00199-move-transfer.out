@@ -21,21 +21,20 @@
 Test2:
 	ldaa	_foo
 	staa	_saved
+	staa	_bar
 	ldx	#_bar
 	tpa
-	ldab	_foo
-	stab	0,x
 	clrb
 	rts
 
 	; The indexed source changes with X.
 Test3:
 	ldx	#_foo
-	ldaa	0,x
+	ldaa	_foo
 	staa	_saved
 	inx
 	tpa
-	ldab	0,x
+	ldab	_foo+1
 	stab	_dst
 	clrb
 	rts
@@ -45,7 +44,7 @@ Test4:
 	ldaa	_foo
 	staa	_saved
 	ldx	#_dst
-	ldaa	0,x
+	ldaa	_dst
 	staa	_saved2
 	ldab	_foo
 	stab	_dst
@@ -68,7 +67,7 @@ Test6:
 	ldx	#_bar
 	ldaa	_foo
 	staa	_saved
-	staa	0,x
+	staa	_bar
 	inx
 	tpa
 	dex

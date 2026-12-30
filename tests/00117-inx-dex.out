@@ -10,7 +10,7 @@
 	stx	ptr+6
 	ldx	#foo
 	inx
-	ldab	2,x
+	ldab	foo+3
 	dex
 	stx	ptr+8
 	rts
