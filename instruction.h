@@ -209,7 +209,6 @@ typedef struct {
   Flow flow;
   int clear;  // CCR bits always cleared
   int set;    // CCR bits always set
-  Opcode inverse;
   Opcode long_op;
   Conditions condition;
 } Instruction;

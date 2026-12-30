@@ -1044,7 +1044,11 @@ static void dump(Line *line)
       dump_register_mask(stdout, ins->write_mask);
       printf("|%s", flows[ins->flow]);
       if (ins->flow == BXX || ins->flow == JXX) {
-        printf("|%s", instructions[ins->inverse].name);
+        Opcode op = branch_opcode(~ins->condition);
+        if (ins->flow == JXX) {
+          op = instructions[op].long_op;
+        }
+        printf("|%s", instructions[op].name);
       }
     }
     if (line->export_line) {
@@ -1510,22 +1514,11 @@ static bool parse_location(const Line *line, WordExpr *addr)
 
 static bool parse_memory_range(const Line *line, MemoryRange *range)
 {
+  const Instruction *ins = &instructions[line->op];
   if (!parse_location(line, &range->addr)) {
     return false;
   }
-
-  switch (line->op) {
-  case OP_LDX:
-  case OP_STX:
-  case OP_LDS:
-  case OP_STS:
-  case OP_CPX:
-    range->size = 2;
-    break;
-  default:
-    range->size = 1;
-    break;
-  }
+  range->size = (ins->read_mask | ins->write_mask) & (X | S) ? 2 : 1;
   return true;
 }
 
@@ -2552,8 +2545,8 @@ static bool record_order(Value *lhs, Value *rhs, Conditions known)
   if (!(known & le) && !restrict_le(&b, &a, 1)) return false;
   if (!(known & ~le) && !restrict_le(&a, &b, 0)) return false;
 
-  lhs->bits = flip_sign(a);
-  rhs->bits = flip_sign(b);
+  record_bits(lhs, flip_sign(a));
+  record_bits(rhs, flip_sign(b));
   return true;
 }
 
@@ -2590,11 +2583,9 @@ static bool record_compare(Registers *regs)
   }
   Value *a = &regs->values[lhs.high ? lhs.high : lhs.low];
   Value *b = &regs->values[rhs.high ? rhs.high : rhs.low];
-  Value copy = *b;
-  if (!record_order(a, &copy, known)) {
+  if (!record_order(a, b, known)) {
     return false;
   }
-  record_bits(b, copy.bits);
   AluResult r = lhs.high ? cpx_alu(regs, lhs, rhs)
       : sub8_value(&regs->values[lhs.low], &regs->values[rhs.low], 0);
   regs->conditions &= keep_conditions(r.conditions, regs->cmp_flags);
@@ -2620,7 +2611,6 @@ static void record_branch(Registers *regs, Conditions condition)
     }
   }
   record_nz(regs);
-  compact_values(regs);
 }
 
 static void execute_call(Registers *regs, const Call *call)
@@ -2899,9 +2889,6 @@ static bool fits_in_bytes(const Line *first, const Line *end, int limit)
     if (!p || is_register_barrier(p)) {
       return false;
     }
-    if (p->op == OP_NONE || p->op == OP_LABEL) {
-      continue;
-    }
     int size = instructions[p->op].size[p->mode];
     if (size > limit) {
       return false;
@@ -2927,8 +2914,7 @@ static bool remove_branches_to_next(Program *prog)
   Line *prev;
   for (Line *line = prog->tail; line; line = prev) {
     prev = line->prev;
-    if (!line->target || line->locked
-        || !strncmp(line->comment, ";@", 2)) {
+    if (!line->target || is_register_barrier(line)) {
       continue;
     }
     for (Line *p = line->next; p && !p->locked
@@ -2989,8 +2975,7 @@ static bool try_merge_branches(Program *prog, Line *second)
 {
   Line *first = second->prev;
   if (!second->target || !first || !first->target
-      || first->locked
-      || !strncmp(first->comment, ";@", 2) || !strncmp(second->comment, ";@", 2)) {
+      || is_register_barrier(first) || is_register_barrier(second)) {
     return false;
   }
   Flow flow = instructions[first->op].flow;
@@ -3077,14 +3062,8 @@ static bool simplify_branches(Program *prog)
 
   Line *next;
   for (Line *line = prog->head; line; line = next) {
-    if (line->locked) {
-      next = line->next;
-      continue;
-    }
     next = line->next;
-    if (try_merge_branches(prog, line)) {
-      changed = true;
-    }
+    changed |= try_merge_branches(prog, line);
   }
   return changed;
 }
@@ -3130,7 +3109,7 @@ static bool remove_unused_labels(Program *prog)
   for (Line *line = prog->head; line; line = next) {
     next = line->next;
     if (!is_resolvable_label(line) || line->branch_count || line->export_line
-        || line->has_other_refs || line->locked || !strncmp(line->comment, ";@", 2)) {
+        || line->has_other_refs || is_register_barrier(line)) {
       continue;
     }
     if (*line->comment) {
@@ -3356,17 +3335,19 @@ static bool remove_redundant_instructions(Program *prog)
   // Prefer instructions that leave registers unchanged.
   bool prefer_unchanged = false;
   for (Line *line = prog->head; line; line = line->next) {
-    if (instructions[line->op].write_mask & MEM) {
-      if (!overwritten_store(line)) {
-        line->live |= MEM;
-      }
+    line->replacement = INVALID_OPCODE;
+    if (!optimizable_instruction(line) || (line->changes & S)) {
+      continue;
     }
-    line->replacement = optimizable_instruction(line) && !(line->changes & (S | line->live))
-        ? OP_NONE : INVALID_OPCODE;
+    if ((instructions[line->op].write_mask & MEM) && !overwritten_store(line)) {
+      line->live |= MEM;
+    }
+    if (line->changes & line->live) {
+      continue;
+    }
+    line->replacement = OP_NONE;
     line->replacement_changes = line->changes;
-    if (line->replacement == OP_NONE && !(line->changes & ~CCR)) {
-      prefer_unchanged = true;
-    }
+    prefer_unchanged |= !(line->changes & ~CCR);
   }
 
   if (prefer_unchanged) {
