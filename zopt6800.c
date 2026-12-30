@@ -3763,9 +3763,16 @@ static bool remove_stack_transfer(Program *prog)
         || strpbrk(load->operand, ".*")) {
       continue;
     }
-    // With X = SP + 1 before the push, the saved byte is at X - 1.
-    if (load->mode == INDEXED && !x_is_sp_plus_1(push->before)) {
+    Expr addr = value_at_const(push->before, push->before->sp)->relation;
+    if (!is_stack_address(addr, load->before)) {
       continue;
+    }
+    if (load->mode != IMMEDIATE) {
+      MemoryRange range;
+      if (!parse_memory_range(load, load->before, &range)
+          || may_overlap((MemoryRange){addr, 1}, range, load->before)) {
+        continue;
+      }
     }
 
     Line *dst = push->prev;

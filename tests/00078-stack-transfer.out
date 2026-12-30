@@ -45,7 +45,9 @@ L1:
 
 	.code
 TestIO:
-	ldaa	$8000
+	ldab	$8000
+	pshb
 	ldab	$8001
+	pula
 	tsta
 	rts
