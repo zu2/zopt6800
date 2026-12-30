@@ -1736,7 +1736,6 @@ static int find_location(const CpuState *regs, Expr addr)
 
 static void add_location(CpuState *regs, Expr addr, ValueId value)
 {
-  if (addr.base == BASE_CONST) return;
   int offset;
   if (stack_offset(addr, regs, &offset) && offset < 1) {
     return;
@@ -1803,8 +1802,9 @@ static void replace_stack(CpuState *regs, const CpuState *before)
   for (unsigned i = 0; i < regs->nmemory; i++) {
     MemoryByte m = regs->memory[i];
     int offset;
-    if (stack_offset(m.addr, before, &offset)
-        || (stack_offset(m.addr, regs, &offset) && offset < 1)) {
+    if (stack_offset(m.addr, regs, &offset)) {
+      if (offset < 1) continue;
+    } else if (stack_offset(m.addr, before, &offset)) {
       continue;
     }
     regs->memory[n++] = m;
@@ -2626,6 +2626,7 @@ static bool merge_registers(Line *label, const CpuState *src)
       Expr addr;
       if (!merge_relation(&out, pairs, regs, src, m.addr, src->memory[j].addr, true, &addr)
           || addr.base == BASE_CONST) continue;
+      changed |= !same_expr(m.addr, addr);
       m.addr = addr;
       m.value = merge_value(&out, &pairs, regs, src, m.value, src->memory[j].value);
       out.memory[out.nmemory++] = m;
@@ -2633,11 +2634,6 @@ static bool merge_registers(Line *label, const CpuState *src)
     }
   }
   changed |= out.nmemory != regs->nmemory;
-  if (out.nmemory == regs->nmemory) {
-    for (unsigned i = 0; i < out.nmemory; i++) {
-      changed |= !same_expr(regs->memory[i].addr, out.memory[i].addr);
-    }
-  }
   for (ValueId i = 1; i <= out.nvalues; i++) {
     const Value *v = &out.values[i], *old = value_at_const(regs, pairs[i].previous);
     changed |= v->bits.clear != old->bits.clear || v->bits.set != old->bits.set;
@@ -3403,15 +3399,14 @@ static bool overwritten_store(const Line *line)
   MemoryRange store;
   if (!parse_memory_range(line, line->before, &store)) return false;
 
-  const CpuState *regs = line->before;
   int remaining = (1 << store.size) - 1;
   for (const Line *p = line->next; p; p = p->next) {
     const Instruction *ins = &instructions[p->op];
     if (p->op == OP_LABEL || is_register_barrier(p)
-        || ins->flow != NORMAL || (ins->write_mask & (X | S))) return false;
+        || ins->flow != NORMAL || (ins->write_mask & S)) return false;
     if (p->mode == INHERENT || p->mode == IMMEDIATE) continue;
     MemoryRange range;
-    if (!parse_memory_range(p, regs, &range)) return false;
+    if (!parse_memory_range(p, p->before, &range)) return false;
 
     bool store_only = p->op == OP_STAA || p->op == OP_STAB
         || p->op == OP_STX || p->op == OP_STS || p->op == OP_CLR;
@@ -3419,7 +3414,7 @@ static bool overwritten_store(const Line *line)
       if (!(remaining & (1 << i))) continue;
       Expr addr = store.addr;
       addr.offset += i;
-      if (!may_overlap((MemoryRange){addr, 1}, range, regs)) continue;
+      if (!may_overlap((MemoryRange){addr, 1}, range, p->before)) continue;
       if (!store_only) return false;
       if (same_base(addr, range.addr)
           && (uint16_t)(addr.offset - range.addr.offset) < range.size) {

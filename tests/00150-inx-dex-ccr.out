@@ -34,8 +34,8 @@ Test3:
 Test4:
 	ldx	#foo+255
 	inx
-	stx	result
+	stx	result+2
 	dex
-	stx	result
+	stx	result+4
 	rts
 

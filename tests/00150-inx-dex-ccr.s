@@ -44,10 +44,10 @@ Test4:
 	ldx #foo+255
 	inx
 	ldx #foo+256
-	stx result
+	stx result+2
 	dex
 	ldx #foo+255
-	stx result
+	stx result+4
 	rts
 
 fail:	staa error

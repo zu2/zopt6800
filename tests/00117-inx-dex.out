@@ -2,15 +2,15 @@
 	inx
 	stx	ptr
 	dex
-	stx	ptr
+	stx	ptr+2
 	ldx	#65535
 	inx
-	stx	ptr
+	stx	ptr+4
 	dex
-	stx	ptr
+	stx	ptr+6
 	ldx	#foo
 	inx
 	ldab	2,x
 	dex
-	stx	ptr
+	stx	ptr+8
 	rts

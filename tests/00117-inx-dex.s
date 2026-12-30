@@ -4,14 +4,14 @@
 	stx	ptr
 	dex
 	ldx	#255
-	stx	ptr
+	stx	ptr+2
 	ldx	#65535
 	inx
 	ldx	#0
-	stx	ptr
+	stx	ptr+4
 	dex
 	ldx	#65535
-	stx	ptr
+	stx	ptr+6
 	ldx	#foo
 	inx
 	ldx	#foo+1
@@ -19,5 +19,5 @@
 	ldab	foo+3
 	dex
 	ldx	#foo
-	stx	ptr
+	stx	ptr+8
 	rts
