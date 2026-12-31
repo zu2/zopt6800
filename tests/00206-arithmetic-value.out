@@ -1,0 +1,62 @@
+	.export	add_pair
+	.export	clobber
+	.export	rotate
+	.export	carry_branch
+	.export	addr_word
+	.export	separate_bytes
+add_pair:
+	ldx	#symbol
+	stx	saved
+	ldaa	#>symbol
+	ldab	#<symbol
+	addb	#1
+	inx
+	adca	#0
+	staa	ptr
+	stab	ptr+1
+	ldaa	symbol+1
+	rts
+clobber:
+	ldaa	#>symbol
+	ldab	#<symbol
+	incb
+	clc
+	adca	#0
+	staa	ptr
+	stab	ptr+1
+	ldx	ptr
+	ldaa	0,x
+	rts
+rotate:
+	ldaa	value
+	rola
+	rora
+	cmpa	value
+	rts
+carry_branch:
+	ldaa	value
+	asla
+	bcc	L1
+	ldaa	value
+	rts
+L1:
+	ldaa	value
+	rts
+addr_word:
+	ldx	#symbol
+	ldaa	symbol+1
+	inx
+	stx	ptr
+	rts
+separate_bytes:
+	ldx	#symbol
+	stx	ptr
+	ldab	ptr+1
+	addb	#1
+	stab	ptr+1
+	ldab	ptr
+	adcb	#0
+	stab	ptr
+	ldx	ptr
+	ldaa	symbol+1
+	rts

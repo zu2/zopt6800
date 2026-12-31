@@ -51,20 +51,32 @@ typedef struct {
 
 typedef unsigned ValueId;
 
+typedef enum {
+  VALUE_PLAIN, VALUE_ADD, VALUE_SUB, VALUE_ROL, VALUE_ROR,
+  VALUE_BIT0, VALUE_BIT7, VALUE_CCR,
+} ValueKind;
+
 typedef struct {
   Expr relation;
   Bits bits;
-  ValueId high, low; // Both nonzero for a word.
+  ValueId high, low; // Observed bytes of a word.
+  bool word;
+  ValueKind kind;
+  union {
+    struct {
+      ValueId lhs, rhs, carry;
+    } arithmetic;
+    ValueId source;
+  };
 } Value;
 
 typedef struct {
-  Expr addr;
-  ValueId value;
+  ValueId addr, value;
 } MemoryByte;
 
 typedef enum { CMP_NONE, CMP_BYTE, CMP_WORD, CMP_BIT } Compare;
 typedef struct {
-  ValueId a, b, x, sp;
+  ValueId a, b, x, sp, c;
   ValueId n, z; // Values tested by N and Z.
   ValueId cmp_lhs, cmp_rhs;
   Value *values;
@@ -1350,6 +1362,7 @@ static ValueId reg_value(const CpuState *regs, int reg)
   switch (reg) {
   case A: return regs->a;
   case B: return regs->b;
+  case C: return regs->c;
   case XH: return high_part(regs, regs->x);
   case XL: return low_part(regs, regs->x);
   case SH: return high_part(regs, regs->sp);
@@ -1391,7 +1404,7 @@ static ValueId make_byte(CpuState *regs, Value value)
   }
   for (ValueId i = 1; i <= regs->nvalues; i++) {
     Value *v = &regs->values[i];
-    if (!v->high && same_expr(v->relation, value.relation)) {
+    if (!v->word && same_expr(v->relation, value.relation)) {
       // Creating an observation does not refine existing values yet.
       return i;
     }
@@ -1420,20 +1433,26 @@ static ValueId make_word(CpuState *regs, Expr relation, ValueId hi, ValueId lo)
   }
   for (ValueId i = 1; i <= regs->nvalues; i++) {
     Value *v = &regs->values[i];
-    if (v->high && ((v->high == hi && v->low == lo)
-        || same_expr(v->relation, relation))) return i;
+    if (v->word && ((v->high == hi && v->low == lo)
+        || same_expr(v->relation, relation))) {
+      if (!v->high) {
+        v->high = hi;
+        v->low = lo;
+      }
+      return i;
+    }
   }
   if (relation.base == BASE_UNKNOWN && !relation.base_id) {
     relation = new_unknown_expr(regs);
   }
-  return append_value(regs, (Value){.relation = relation, .high = hi, .low = lo});
+  return append_value(regs, (Value){.relation = relation, .high = hi, .low = lo, .word = true});
 }
 
 static ValueId find_word(const CpuState *regs, Expr relation)
 {
   for (ValueId i = 1; i <= regs->nvalues; i++) {
     const Value *v = &regs->values[i];
-    if (v->high && same_expr(v->relation, relation)) return i;
+    if (v->word && same_expr(v->relation, relation)) return i;
   }
   return 0;
 }
@@ -1441,10 +1460,31 @@ static ValueId find_word(const CpuState *regs, Expr relation)
 static ValueId word_from_expr(CpuState *regs, Expr relation)
 {
   ValueId id = find_word(regs, relation);
-  if (id) return id;
+  if (id && high_part(regs, id)) return id;
   ValueId hi = make_byte(regs, (Value){.relation = projection(relation, true)});
   ValueId lo = make_byte(regs, (Value){.relation = projection(relation, false)});
   return make_word(regs, relation, hi, lo);
+}
+
+// Addresses need no byte projections until used as word values.
+static ValueId address_value(CpuState *regs, Expr addr)
+{
+  ValueId id = find_word(regs, addr);
+  if (id) return id;
+  return append_value(regs, (Value){.relation = addr, .word = true});
+}
+
+static ValueId carry_value(CpuState *regs, Conditions ccr)
+{
+  Bits bits = {.clear = 0xfe};
+  if (!ccr) return make_byte(regs, (Value){.bits = bits});
+  if (!(ccr & CC_C)) {
+    bits.clear |= 1;
+  }
+  if (!(ccr & ~CC_C)) {
+    bits.set = 1;
+  }
+  return make_byte(regs, (Value){.bits = bits});
 }
 
 static void init_state(void)
@@ -1455,6 +1495,7 @@ static void init_state(void)
   regs->x = word_from_expr(regs, (Expr){0});
   regs->sp = word_from_expr(regs, (Expr){0});
   regs->ccr = UINT64_MAX;
+  regs->c = carry_value(regs, regs->ccr);
 }
 
 static Expr rebase(Expr v, Expr from, Expr to)
@@ -1466,7 +1507,7 @@ static Expr rebase(Expr v, Expr from, Expr to)
 static void replace_value_id(CpuState *regs, ValueId from, ValueId to)
 {
   ValueId *refs[] = {&regs->a, &regs->b, &regs->x, &regs->sp,
-                    &regs->n, &regs->z, &regs->cmp_lhs, &regs->cmp_rhs};
+                    &regs->c, &regs->n, &regs->z, &regs->cmp_lhs, &regs->cmp_rhs};
   for (unsigned i = 0; i < sizeof(refs) / sizeof(*refs); i++) {
     if (*refs[i] == from) {
       *refs[i] = to;
@@ -1479,11 +1520,39 @@ static void replace_value_id(CpuState *regs, ValueId from, ValueId to)
     if (regs->values[i].low == from) {
       regs->values[i].low = to;
     }
+    Value *v = &regs->values[i];
+    switch (v->kind) {
+    case VALUE_ADD: case VALUE_SUB: case VALUE_ROL: case VALUE_ROR:
+      if (v->arithmetic.lhs == from) {
+        v->arithmetic.lhs = to;
+      }
+      if (v->arithmetic.rhs == from) {
+        v->arithmetic.rhs = to;
+      }
+      if (v->arithmetic.carry == from) {
+        v->arithmetic.carry = to;
+      }
+      break;
+    case VALUE_BIT0: case VALUE_BIT7: case VALUE_CCR:
+      if (v->source == from) {
+        v->source = to;
+      }
+      break;
+    default:
+      break;
+    }
   }
   for (unsigned i = 0; i < regs->nmemory; i++) {
+    if (regs->memory[i].addr == from) {
+      regs->memory[i].addr = to;
+    }
     if (regs->memory[i].value == from) {
       regs->memory[i].value = to;
     }
+  }
+  if (regs->values[from].word && !regs->values[to].high) {
+    regs->values[to].high = regs->values[from].high;
+    regs->values[to].low = regs->values[from].low;
   }
   regs->values[from] = (Value){.relation = {.base = BASE_UNUSED}};
 }
@@ -1495,9 +1564,9 @@ static void merge_word_class(CpuState *regs, Expr from, Expr to)
 {
   for (ValueId i = 1; i <= regs->nvalues; i++) {
     Value *v = &regs->values[i];
-    if (!v->high || !same_base(v->relation, from)) continue;
+    if (!v->word || !same_base(v->relation, from)) continue;
     v->relation = rebase(v->relation, from, to);
-    if (v->relation.base == BASE_CONST) {
+    if (v->high && v->relation.base == BASE_CONST) {
       Bits h = value_at_const(regs, v->high)->bits;
       Bits l = value_at_const(regs, v->low)->bits;
       int n = v->relation.offset;
@@ -1514,7 +1583,7 @@ static void merge_word_class(CpuState *regs, Expr from, Expr to)
     }
     for (ValueId j = 1; j <= regs->nvalues; j++) {
       const Value *w = &regs->values[j];
-      if (i != j && w->high && same_expr(v->relation, w->relation)) {
+      if (i != j && w->word && same_expr(v->relation, w->relation)) {
         replace_value_id(regs, i, j);
         break;
       }
@@ -1523,15 +1592,11 @@ static void merge_word_class(CpuState *regs, Expr from, Expr to)
   unsigned n = 0;
   for (unsigned i = 0; i < regs->nmemory; i++) {
     MemoryByte m = regs->memory[i];
-    if (same_base(m.addr, from)) {
-      m.addr = rebase(m.addr, from, to);
-    }
-    if (m.addr.base == BASE_CONST) continue;
-    unsigned j = n;
-    if (same_base(m.addr, to)) {
-      for (j = 0; j < n; j++) {
-        if (same_expr(m.addr, regs->memory[j].addr)) break;
-      }
+    Expr addr = value_at_const(regs, m.addr)->relation;
+    if (addr.base == BASE_CONST) continue;
+    unsigned j;
+    for (j = 0; j < n; j++) {
+      if (m.addr == regs->memory[j].addr) break;
     }
     if (j == n) {
       regs->memory[n++] = m;
@@ -1546,7 +1611,7 @@ static void merge_byte_class(CpuState *regs, Expr from, Expr to)
 {
   for (ValueId i = 1; i <= regs->nvalues; i++) {
     Value *v = &regs->values[i];
-    if (v->high || !same_base(v->relation, from)) continue;
+    if (v->word || !same_base(v->relation, from)) continue;
     v->relation = rebase(v->relation, from, to);
     v->relation.offset &= 255;
     if (v->relation.base == BASE_CONST) {
@@ -1557,7 +1622,7 @@ static void merge_byte_class(CpuState *regs, Expr from, Expr to)
     }
     for (ValueId j = 1; j <= regs->nvalues; j++) {
       Value *w = &regs->values[j];
-      if (i == j || w->high || !same_expr(v->relation, w->relation)) continue;
+      if (i == j || w->word || !same_expr(v->relation, w->relation)) continue;
       record_bits(&w->bits, v->bits);
       if (w->bits.clear & w->bits.set) {
         regs->ccr = 0;
@@ -1569,7 +1634,7 @@ static void merge_byte_class(CpuState *regs, Expr from, Expr to)
   if (to.base != BASE_CONST) {
     for (ValueId i = 1; i <= regs->nvalues; i++) {
       Value *v = &regs->values[i];
-      if (v->high || !same_base(v->relation, to)) continue;
+      if (v->word || !same_base(v->relation, to)) continue;
       int n = number_of(v->bits);
       if (n >= 0) {
         merge_byte_class(regs, v->relation, (Expr){.base = BASE_CONST, .offset = n});
@@ -1602,7 +1667,7 @@ static void unify_values(CpuState *regs, ValueId a, ValueId b)
 {
   if (a == b) return;
   Value *v = value_at(regs, a), *w = value_at(regs, b);
-  assert(!!v->high == !!w->high);
+  assert(v->word == w->word);
   Expr x = v->relation, y = w->relation;
   if (same_base(x, y)) {
     if (x.offset != y.offset) {
@@ -1617,7 +1682,7 @@ static void unify_values(CpuState *regs, ValueId a, ValueId b)
     x = y;
     y = tmp;
   }
-  if (v->high) {
+  if (v->word) {
     merge_word_class(regs, y, x);
   } else {
     merge_byte_class(regs, y, x);
@@ -1635,6 +1700,33 @@ static void restrict_value(CpuState *regs, ValueId id, Bits bits)
   int n = number_of(v->bits);
   if (n >= 0 && v->relation.base != BASE_CONST) {
     merge_byte_class(regs, v->relation, (Expr){.base = BASE_CONST, .offset = n});
+  }
+}
+
+// Conditions and the carry Value describe the same bit.
+static void record_carry(CpuState *regs)
+{
+  if (!regs->ccr || !regs->c) return;
+  Bits bits = value_at_const(regs, regs->c)->bits;
+  if (bits.clear & 1) {
+    regs->ccr &= ~CC_C;
+  }
+  if (bits.set & 1) {
+    regs->ccr &= CC_C;
+  }
+  if (!regs->ccr) return;
+  Bits known = {.clear = !(regs->ccr & CC_C) ? 1 : 0,
+                .set = !(regs->ccr & ~CC_C) ? 1 : 0};
+  if (known.clear || known.set) {
+    Value carry = *value_at_const(regs, regs->c);
+    if (carry.kind == VALUE_BIT0 || carry.kind == VALUE_BIT7) {
+      unsigned bit = carry.kind == VALUE_BIT0 ? 1 : 128;
+      restrict_value(regs, carry.source, (Bits){.clear = known.clear ? bit : 0,
+                                               .set = known.set ? bit : 0});
+    }
+    if (regs->ccr) {
+      restrict_value(regs, regs->c, known);
+    }
   }
 }
 
@@ -1716,7 +1808,7 @@ static bool may_overlap(MemoryRange first, MemoryRange second, const CpuState *r
 static int find_location(const CpuState *regs, Expr addr)
 {
   for (unsigned i = 0; i < regs->nmemory; i++) {
-    if (same_expr(regs->memory[i].addr, addr)) {
+    if (same_expr(value_at_const(regs, regs->memory[i].addr)->relation, addr)) {
       return i;
     }
   }
@@ -1730,7 +1822,7 @@ static void add_location(CpuState *regs, Expr addr, ValueId value)
     return;
   }
   regs->memory = checked_realloc(regs->memory, (regs->nmemory + 1) * sizeof(MemoryByte));
-  regs->memory[regs->nmemory++] = (MemoryByte){addr, value};
+  regs->memory[regs->nmemory++] = (MemoryByte){address_value(regs, addr), value};
 }
 
 static ValueId read_location(CpuState *regs, Expr addr)
@@ -1754,6 +1846,58 @@ static ValueId byte_operand(CpuState *regs, const Line *line)
   return make_byte(regs, (Value){0});
 }
 
+static bool pair_relation(const CpuState *regs, ValueId hi, ValueId lo, Expr *relation)
+{
+  *relation = join_bytes(value_at_const(regs, hi)->relation, value_at_const(regs, lo)->relation);
+  if (relation->base != BASE_UNKNOWN) return true;
+  for (ValueId i = 1; i <= regs->nvalues; i++) {
+    const Value *v = &regs->values[i];
+    if (v->high == hi && v->low == lo) {
+      *relation = v->relation;
+      return true;
+    }
+  }
+  return false;
+}
+
+// Combine two arithmetic results whose carry is shared.
+static bool word_arithmetic(const CpuState *regs, ValueId hi, ValueId lo, Expr *result)
+{
+  for (ValueId i = 1; i <= regs->nvalues; i++) {
+    const Value *upper = &regs->values[i];
+    if (upper->low != hi || (upper->kind != VALUE_ADD && upper->kind != VALUE_SUB)) continue;
+    for (ValueId j = 1; j <= regs->nvalues; j++) {
+      const Value *lower = &regs->values[j];
+      if (lower->low != lo || lower->kind != upper->kind
+          || lower->high != upper->arithmetic.carry) {
+        continue;
+      }
+      int carry = number_of(value_at_const(regs, lower->arithmetic.carry)->bits);
+      if (carry < 0) continue;
+      Expr lhs, rhs;
+      if (!pair_relation(regs, upper->arithmetic.lhs, lower->arithmetic.lhs, &lhs)
+          || !pair_relation(regs, upper->arithmetic.rhs, lower->arithmetic.rhs, &rhs)) {
+        continue;
+      }
+      if (upper->kind == VALUE_ADD) {
+        if (lhs.base != BASE_CONST && rhs.base != BASE_CONST) continue;
+        *result = lhs.base != BASE_CONST ? lhs : rhs;
+        result->offset = lhs.offset + rhs.offset + carry;
+      } else {
+        if (rhs.base != BASE_CONST && !same_base(lhs, rhs)) continue;
+        if (rhs.base == BASE_CONST) {
+          *result = lhs;
+        } else {
+          *result = (Expr){.base = BASE_CONST};
+        }
+        result->offset = lhs.offset - rhs.offset - carry;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
 static ValueId word_operand(CpuState *regs, const Line *line)
 {
   Expr expr, addr;
@@ -1766,7 +1910,9 @@ static ValueId word_operand(CpuState *regs, const Line *line)
     hi = make_byte(regs, (Value){0});
     lo = make_byte(regs, (Value){0});
   }
-  return make_word(regs, (Expr){0}, hi, lo);
+  Expr relation = {0};
+  word_arithmetic(regs, hi, lo, &relation);
+  return make_word(regs, relation, hi, lo);
 }
 
 static void release_stack(CpuState *regs)
@@ -1775,10 +1921,10 @@ static void release_stack(CpuState *regs)
   for (unsigned i = 0; i < regs->nmemory; i++) {
     MemoryByte m = regs->memory[i];
     int offset;
-    if (stack_offset(m.addr, regs, &offset)) {
+    if (stack_offset(value_at_const(regs, m.addr)->relation, regs, &offset)) {
       if (offset <= 1) continue;
     } else {
-      if (m.addr.base != BASE_SYMBOL) continue;
+      if (value_at_const(regs, m.addr)->relation.base != BASE_SYMBOL) continue;
     }
     regs->memory[n++] = m;
   }
@@ -1791,9 +1937,9 @@ static void replace_stack(CpuState *regs, const CpuState *before)
   for (unsigned i = 0; i < regs->nmemory; i++) {
     MemoryByte m = regs->memory[i];
     int offset;
-    if (stack_offset(m.addr, regs, &offset)) {
+    if (stack_offset(value_at_const(regs, m.addr)->relation, regs, &offset)) {
       if (offset < 1) continue;
-    } else if (stack_offset(m.addr, before, &offset)) {
+    } else if (stack_offset(value_at_const(regs, m.addr)->relation, before, &offset)) {
       continue;
     }
     regs->memory[n++] = m;
@@ -1819,7 +1965,7 @@ static bool store_range(CpuState *regs, MemoryRange store, ValueId value)
   unsigned n = 0;
   for (unsigned i = 0; i < regs->nmemory; i++) {
     MemoryByte m = regs->memory[i];
-    if (!may_overlap(store, (MemoryRange){m.addr, 1}, regs)) {
+    if (!may_overlap(store, (MemoryRange){value_at_const(regs, m.addr)->relation, 1}, regs)) {
       regs->memory[n++] = m;
     }
   }
@@ -1842,60 +1988,38 @@ static bool store_memory(CpuState *regs, const Line *line, ValueId value)
 }
 
 // Recover the relation of an observed pair.
-static bool pair_relation(const CpuState *regs, ValueId hi, ValueId lo, Expr *relation)
+// Reconstruct an observed word, not a sequence of opcodes.
+static void record_word_pair(CpuState *regs, ValueId *high, ValueId *low)
 {
-  *relation = join_bytes(value_at_const(regs, hi)->relation, value_at_const(regs, lo)->relation);
-  if (relation->base != BASE_UNKNOWN) return true;
-  for (ValueId i = 1; i <= regs->nvalues; i++) {
-    const Value *v = &regs->values[i];
-    if (v->high == hi && v->low == lo) {
-      *relation = v->relation;
-      return true;
-    }
-  }
-  return false;
-}
-
-static void record_word_arithmetic(CpuState *regs, const Line *line, ValueId high)
-{
-  const Line *prev = line->prev;
-  bool add = line->op == OP_ADCA;
-  if (!prev || is_register_barrier(prev)
-      || prev->op != (add ? OP_ADDB : OP_SUBB)) {
-    return;
-  }
-  const CpuState *before = prev->before;
-  Expr lhs, rhs;
-  if (!pair_relation(before, before->a, before->b, &lhs)) return;
-  ValueId low = byte_operand(regs, prev);
-  if (!pair_relation(regs, high, low, &rhs)) return;
-  Expr result;
-  if (add) {
-    if (lhs.base != BASE_CONST && rhs.base != BASE_CONST) return;
-    result = lhs.base != BASE_CONST ? lhs : rhs;
-    result.offset = lhs.offset + rhs.offset;
-  } else {
-    if (rhs.base != BASE_CONST && !same_base(lhs, rhs)) return;
-    result = rhs.base != BASE_CONST ? (Expr){.base = BASE_CONST} : lhs;
-    result.offset = lhs.offset - rhs.offset;
-  }
+  Expr relation;
+  if (!word_arithmetic(regs, *high, *low, &relation)) return;
   ValueId word;
-  if (result.base == BASE_UNKNOWN) {
-    word = make_word(regs, result, regs->a, regs->b);
+  if (relation.base == BASE_UNKNOWN) {
+    word = make_word(regs, relation, *high, *low);
   } else {
-    word = word_from_expr(regs, result);
+    word = word_from_expr(regs, relation);
   }
-  regs->a = high_part(regs, word);
-  regs->b = low_part(regs, word);
-  regs->n = regs->z = regs->a;
+  ValueId hi = high_part(regs, word), lo = low_part(regs, word);
+  if (regs->n == *high) {
+    regs->n = hi;
+  } else if (regs->n == *low) {
+    regs->n = lo;
+  }
+  if (regs->z == *high) {
+    regs->z = hi;
+  } else if (regs->z == *low) {
+    regs->z = lo;
+  }
+  *high = hi;
+  *low = lo;
 }
 
 // HIGH relations across offsets are not inferred.
 
 typedef struct {
-  Bits bits;
+  Value value;
   Conditions ccr;
-} AluResult;
+} ByteResult;
 
 static Conditions nz_conditions(Bits bits)
 {
@@ -1915,15 +2039,16 @@ static Conditions nz_conditions(Bits bits)
   return values;
 }
 
-static AluResult alu_bits(Bits bits)
+static ByteResult alu_bits(Bits bits)
 {
-  return (AluResult){bits, nz_conditions(bits)};
+  return (ByteResult){.value = {.bits = bits}, .ccr = nz_conditions(bits)};
 }
 
-static AluResult merge_alu(AluResult a, AluResult b)
+static ByteResult merge_alu(ByteResult a, ByteResult b)
 {
-  return (AluResult){{a.bits.clear & b.bits.clear, a.bits.set & b.bits.set},
-                     a.ccr | b.ccr};
+  return (ByteResult){.value = {.bits = {a.value.bits.clear & b.value.bits.clear,
+                                       a.value.bits.set & b.value.bits.set}},
+                      .ccr = a.ccr | b.ccr};
 }
 
 static int carry_out(Bits a, Bits b, int mask, int carry)
@@ -1949,10 +2074,10 @@ static int signed_max(Bits a)
   return (~a.clear & 127) - ((a.set & 128) ? 128 : 0);
 }
 
-static AluResult add8(Bits a, Bits b, int carry)
+static ByteResult add8_bits(Bits a, Bits b, int carry)
 {
   if (carry < 0) {
-    return merge_alu(add8(a, b, 0), add8(a, b, 1));
+    return merge_alu(add8_bits(a, b, 0), add8_bits(a, b, 1));
   }
 
   Bits bits = {0};
@@ -1970,7 +2095,7 @@ static AluResult add8(Bits a, Bits b, int carry)
     }
   }
 
-  AluResult r = alu_bits(bits);
+  ByteResult r = alu_bits(bits);
   int h = carry_out(a, b, 15, carry);
   int c = carry_out(a, b, 255, carry);
   if (h == 0) {
@@ -2000,16 +2125,19 @@ static AluResult add8(Bits a, Bits b, int carry)
   return r;
 }
 
-static AluResult sub8(Bits a, Bits b, int borrow)
+static ByteResult sub8(const Value *lhs, const Value *rhs, int borrow)
 {
   if (borrow < 0) {
-    return merge_alu(sub8(a, b, 0), sub8(a, b, 1));
+    return merge_alu(sub8(lhs, rhs, 0), sub8(lhs, rhs, 1));
   }
 
-  AluResult r = add8(a, (Bits){b.set, b.clear}, 1 - borrow);
+  Bits a = lhs->bits, b = rhs->bits;
+  if (lhs == rhs) {
+    a = b = bits_of(0);
+  }
+  ByteResult r = add8_bits(a, (Bits){b.set, b.clear}, 1 - borrow);
   // Carry -> borrow.
-  r.ccr = ((r.ccr & CC_C) >> C)
-               | ((r.ccr & ~CC_C) << C);
+  r.ccr = ((r.ccr & CC_C) >> C) | ((r.ccr & ~CC_C) << C);
 
   if (!borrow) {
     r.ccr &= ~(CC_Z & (CC_N | CC_V | CC_C));
@@ -2017,20 +2145,21 @@ static AluResult sub8(Bits a, Bits b, int borrow)
       r.ccr &= ~CC_Z;
     }
   }
+
+  Expr left = lhs->relation, right = rhs->relation;
+  if (same_base(left, right)) {
+    r.value.bits = bits_of(left.offset - right.offset - borrow);
+  } else if (right.base == BASE_CONST) {
+    r.value.relation = left;
+    r.value.relation.offset = (uint8_t)(left.offset - right.offset - borrow);
+  }
+  r.ccr &= nz_conditions(r.value.bits);
   return r;
 }
 
-static AluResult sub8_value(const Value *lhs, const Value *rhs, int borrow)
+static ByteResult shift_result(Bits bits, int carry)
 {
-  if (lhs == rhs) {
-    return sub8(bits_of(0), bits_of(0), borrow);
-  }
-  return sub8(lhs->bits, rhs->bits, borrow);
-}
-
-static AluResult shift_result(Bits bits, int carry)
-{
-  AluResult r = alu_bits(bits);
+  ByteResult r = alu_bits(bits);
   if (carry == 0) {
     r.ccr &= ~CC_C;
   }
@@ -2041,7 +2170,7 @@ static AluResult shift_result(Bits bits, int carry)
   return r;
 }
 
-static AluResult shift_left8(Bits a, int low)
+static ByteResult shift_left8(Bits a, int low)
 {
   Bits bits = {a.clear << 1, a.set << 1};
   if (low == 0) {
@@ -2052,7 +2181,7 @@ static AluResult shift_left8(Bits a, int low)
   return shift_result(bits, bit_value(a, 0x80));
 }
 
-static AluResult shift_right8(Bits a, int high)
+static ByteResult shift_right8(Bits a, int high)
 {
   Bits bits = {a.clear >> 1, a.set >> 1};
   if (high == 0) {
@@ -2063,20 +2192,51 @@ static AluResult shift_right8(Bits a, int high)
   return shift_result(bits, bit_value(a, 1));
 }
 
+static ByteResult add8(const Value *lhs, const Value *rhs, int carry)
+{
+  ByteResult r;
+  if (lhs == rhs) {
+    r = shift_left8(lhs->bits, carry);
+    int h = bit_value(lhs->bits, 8);
+    if (h == 0) {
+      r.ccr &= ~CC_H;
+    }
+    if (h == 1) {
+      r.ccr &= CC_H;
+    }
+  } else {
+    r = add8_bits(lhs->bits, rhs->bits, carry);
+  }
+
+  if (carry >= 0) {
+    Expr a = lhs->relation;
+    Expr b = rhs->relation;
+    if (b.base == BASE_CONST) {
+      r.value.relation = a;
+      r.value.relation.offset = (uint8_t)(a.offset + b.offset + carry);
+    } else if (a.base == BASE_CONST) {
+      r.value.relation = b;
+      r.value.relation.offset = (uint8_t)(a.offset + b.offset + carry);
+    }
+  }
+  return r;
+}
+
 static ValueId word_step(CpuState *regs, ValueId word, bool inc)
 {
   Expr relation = value_at_const(regs, word)->relation;
   relation.offset += inc ? 1 : -1;
   if (relation.base == BASE_CONST) return word_from_expr(regs, relation);
   ValueId id = find_word(regs, relation);
-  if (id) return id;
+  if (id && high_part(regs, id)) return id;
   const Value *h = value_at_const(regs, high_part(regs, word));
   const Value *l = value_at_const(regs, low_part(regs, word));
-  AluResult low;
+  const Value one = {.relation = {.base = BASE_CONST, .offset = 1}, .bits = bits_of(1)};
+  ByteResult low;
   if (inc) {
-    low = add8(l->bits, bits_of(1), 0);
+    low = add8(l, &one, 0);
   } else {
-    low = sub8(l->bits, bits_of(1), 0);
+    low = sub8(l, &one, 0);
   }
   int carry = -1;
   if (!(low.ccr & ~CC_C)) {
@@ -2084,136 +2244,194 @@ static ValueId word_step(CpuState *regs, ValueId word, bool inc)
   } else if (!(low.ccr & CC_C)) {
     carry = 0;
   }
-  AluResult high;
+  const Value zero = {.relation = {.base = BASE_CONST}, .bits = bits_of(0)};
+  ByteResult high;
   if (inc) {
-    high = add8(h->bits, bits_of(0), carry);
+    high = add8(h, &zero, carry);
   } else {
-    high = sub8(h->bits, bits_of(0), carry);
+    high = sub8(h, &zero, carry);
   }
-  Expr low_relation = l->relation;
-  low_relation.offset = (uint8_t)(low_relation.offset + (inc ? 1 : -1));
   ValueId hi = high_part(regs, word);
   if (carry != 0) {
-    hi = make_byte(regs, (Value){.bits = high.bits, .relation = projection(relation, true)});
+    hi = make_byte(regs, (Value){.bits = high.value.bits, .relation = projection(relation, true)});
   }
-  ValueId lo = make_byte(regs, (Value){.bits = low.bits, .relation = low_relation});
+  ValueId lo = make_byte(regs, low.value);
   return make_word(regs, relation, hi, lo);
 }
 
 
-static AluResult byte_alu(const CpuState *regs, Opcode op, ValueId lhs, ValueId rhs)
+typedef struct {
+  ValueId value, carry;
+  Conditions ccr;
+} AluResult;
+
+static ValueId bit_projection(CpuState *regs, ValueId source, ValueKind kind)
+{
+  const Value *v = value_at_const(regs, source);
+  if (kind == VALUE_BIT0 && v->kind == VALUE_CCR) return v->source;
+  int bit = kind == VALUE_BIT0 ? 1 : 128;
+  int known = bit_value(v->bits, bit);
+  if (known >= 0) return make_byte(regs, (Value){.bits = bits_of(known)});
+  for (ValueId i = 1; i <= regs->nvalues; i++) {
+    const Value *p = &regs->values[i];
+    if (p->kind == kind && p->source == source) return i;
+  }
+  return make_byte(regs, (Value){.bits = {.clear = 0xfe}, .kind = kind, .source = source});
+}
+
+// The upper byte of an arithmetic pair contains the carry or borrow bit.
+// For subtraction, lhs - rhs - carry = low - 256 * high.
+static AluResult byte_alu(CpuState *regs, Opcode op, ValueId lhs, ValueId rhs)
 {
   const Instruction *ins = &instructions[op];
   Bits a = value_at_const(regs, lhs)->bits;
   Bits b = value_at_const(regs, rhs)->bits;
-  bool same = lhs == rhs;
-  int carry = 0;
+  int c = 0;
   if (ins->read_mask & C) {
-    if (!(regs->ccr & ~CC_C)) {
-      carry = 1;
-    } else if (!(regs->ccr & CC_C)) {
-      carry = 0;
-    } else {
-      carry = -1;
-    }
+    c = bit_value(value_at_const(regs, regs->c)->bits, 1);
   }
-
+  ByteResult byte;
+  ValueKind kind = VALUE_PLAIN;
   switch (op) {
   case OP_TAP:
-    return (AluResult){.ccr = ccr_values(a.clear & CCR, a.set & CCR)};
+    return (AluResult){.ccr = ccr_values(a.clear & CCR, a.set & CCR),
+                       .carry = bit_projection(regs, lhs, VALUE_BIT0)};
   case OP_TPA: {
-    Bits bits = ccr_bits(regs->ccr);
-    bits.set |= 0xc0;
-    return (AluResult){.bits = bits, .ccr = UINT64_MAX};
+    Bits value = ccr_bits(regs->ccr);
+    value.set |= 0xc0;
+    return (AluResult){.ccr = UINT64_MAX,
+                       .value = make_byte(regs, (Value){.bits = value, .kind = VALUE_CCR, .source = regs->c})};
   }
-  case OP_INCA:
-  case OP_INCB:
-  case OP_INC:
-    return add8(a, bits_of(1), 0);
-  case OP_DECA:
-  case OP_DECB:
-  case OP_DEC:
-    return sub8(a, bits_of(1), 0);
-  case OP_NEGA:
-  case OP_NEGB:
-  case OP_NEG:
-    return sub8(bits_of(0), a, 0);
-  case OP_COMA:
-  case OP_COMB:
-  case OP_COM:
-    return alu_bits((Bits){a.set, a.clear});
-  case OP_ASLA:
-  case OP_ASLB:
-  case OP_ASL:
-  case OP_ROLA:
-  case OP_ROLB:
-  case OP_ROL:
-    return shift_left8(a, carry);
-  case OP_LSRA:
-  case OP_LSRB:
-  case OP_LSR:
-    return shift_right8(a, 0);
-  case OP_ASRA:
-  case OP_ASRB:
-  case OP_ASR:
-    return shift_right8(a, bit_value(a, 0x80));
-  case OP_RORA:
-  case OP_RORB:
-  case OP_ROR:
-    return shift_right8(a, carry);
-  case OP_CLRA:
-  case OP_CLRB:
-  case OP_CLR:
-    return alu_bits(bits_of(0));
-  case OP_ADDA:
-  case OP_ADDB:
-  case OP_ADCA:
-  case OP_ADCB:
-  case OP_ABA:
-    if (same) {
-      AluResult r = shift_left8(a, carry);
-      int h = bit_value(a, 8);
-      if (h == 0) {
-        r.ccr &= ~CC_H;
-      } else if (h == 1) {
-        r.ccr &= CC_H;
-      }
-      return r;
+  case OP_ADDA: case OP_ADDB: case OP_ADCA: case OP_ADCB: case OP_ABA:
+    kind = VALUE_ADD;
+    byte = add8(value_at_const(regs, lhs), value_at_const(regs, rhs), c);
+    break;
+  case OP_SUBA: case OP_SUBB: case OP_SBCA: case OP_SBCB: case OP_SBA:
+  case OP_CMPA: case OP_CMPB: case OP_CBA:
+    kind = VALUE_SUB;
+    byte = sub8(value_at_const(regs, lhs), value_at_const(regs, rhs), c);
+    break;
+  case OP_INCA: case OP_INCB: case OP_INC:
+    rhs = make_byte(regs, (Value){.bits = bits_of(1)});
+    kind = VALUE_ADD;
+    byte = add8(value_at_const(regs, lhs), value_at_const(regs, rhs), 0);
+    break;
+  case OP_DECA: case OP_DECB: case OP_DEC:
+    rhs = make_byte(regs, (Value){.bits = bits_of(1)});
+    kind = VALUE_SUB;
+    byte = sub8(value_at_const(regs, lhs), value_at_const(regs, rhs), 0);
+    break;
+  case OP_NEGA: case OP_NEGB: case OP_NEG:
+    rhs = lhs;
+    lhs = make_byte(regs, (Value){.bits = bits_of(0)});
+    kind = VALUE_SUB;
+    byte = sub8(value_at_const(regs, lhs), value_at_const(regs, rhs), 0);
+    break;
+  case OP_ROLA: case OP_ROLB: case OP_ROL:
+  case OP_ASLA: case OP_ASLB: case OP_ASL:
+    kind = VALUE_ROL;
+    byte = shift_left8(a, c);
+    break;
+  case OP_RORA: case OP_RORB: case OP_ROR:
+  case OP_LSRA: case OP_LSRB: case OP_LSR:
+    kind = VALUE_ROR;
+    byte = shift_right8(a, c);
+    break;
+  case OP_ASRA: case OP_ASRB: case OP_ASR:
+    kind = VALUE_ROR;
+    byte = shift_right8(a, bit_value(a, 0x80));
+    break;
+  case OP_COMA: case OP_COMB: case OP_COM:
+    byte = alu_bits((Bits){a.set, a.clear});
+    break;
+  case OP_CLRA: case OP_CLRB: case OP_CLR:
+    byte = alu_bits(bits_of(0));
+    break;
+  case OP_ANDA: case OP_ANDB: case OP_BITA: case OP_BITB:
+    byte = alu_bits((Bits){a.clear | b.clear, a.set & b.set});
+    break;
+  case OP_ORAA: case OP_ORAB:
+    byte = alu_bits((Bits){a.clear & b.clear, a.set | b.set});
+    break;
+  case OP_EORA: case OP_EORB:
+    if (lhs == rhs) {
+      byte = alu_bits(bits_of(0));
+    } else {
+      byte = alu_bits((Bits){(a.clear & b.clear) | (a.set & b.set),
+                             (a.clear & b.set) | (a.set & b.clear)});
     }
-    return add8(a, b, carry);
-  case OP_SUBA:
-  case OP_SUBB:
-  case OP_CMPA:
-  case OP_CMPB:
-  case OP_SBCA:
-  case OP_SBCB:
-  case OP_SBA:
-  case OP_CBA:
-    return sub8_value(value_at_const(regs, lhs), value_at_const(regs, rhs), carry);
-  case OP_ANDA:
-  case OP_ANDB:
-  case OP_BITA:
-  case OP_BITB:
-    return alu_bits((Bits){a.clear | b.clear, a.set & b.set});
-  case OP_ORAA:
-  case OP_ORAB:
-    return alu_bits((Bits){a.clear & b.clear, a.set | b.set});
-  case OP_EORA:
-  case OP_EORB:
-    if (same) {
-      return alu_bits(bits_of(0));
-    }
-    return alu_bits((Bits){(a.clear & b.clear) | (a.set & b.set),
-                           (a.clear & b.set) | (a.set & b.clear)});
+    break;
   default:
-    return (AluResult){.ccr = UINT64_MAX};
+    byte = (ByteResult){.ccr = UINT64_MAX};
+    break;
   }
+
+  AluResult result = {.ccr = byte.ccr};
+  ValueId carry = 0;
+  if (kind == VALUE_ROL || kind == VALUE_ROR) {
+    if (ins->read_mask & C) {
+      carry = regs->c;
+    } else {
+      carry = make_byte(regs, (Value){.bits = bits_of(0)});
+    }
+    if (op == OP_ASRA || op == OP_ASRB || op == OP_ASR) {
+      carry = bit_projection(regs, lhs, VALUE_BIT7);
+    }
+    // A left rotation and its right inverse recover both inputs.
+    ValueKind inverse = kind == VALUE_ROL ? VALUE_ROR : VALUE_ROL;
+    for (ValueId i = 1; i <= regs->nvalues; i++) {
+      const Value *v = &regs->values[i];
+      if (v->kind == inverse && v->low == lhs && v->high == carry) {
+        result.value = v->arithmetic.lhs;
+        result.carry = v->arithmetic.carry;
+        result.ccr &= shift_result(value_at_const(regs, result.value)->bits,
+                                  bit_value(value_at_const(regs, result.carry)->bits, 1)).ccr;
+        return result;
+      }
+    }
+  }
+
+  result.value = make_byte(regs, byte.value);
+  result.ccr &= nz_conditions(value_at_const(regs, result.value)->bits);
+  if (kind == VALUE_PLAIN || !(ins->write_mask & C)) return result;
+
+  if (kind == VALUE_ADD || kind == VALUE_SUB) {
+    if (ins->read_mask & C) {
+      carry = regs->c;
+    } else {
+      carry = make_byte(regs, (Value){.bits = bits_of(0)});
+    }
+    result.carry = carry_value(regs, result.ccr);
+  } else {
+    ValueKind bit = kind == VALUE_ROL ? VALUE_BIT7 : VALUE_BIT0;
+    result.carry = bit_projection(regs, lhs, bit);
+    result.ccr &= shift_result(value_at_const(regs, result.value)->bits,
+                              bit_value(value_at_const(regs, result.carry)->bits, 1)).ccr;
+    rhs = 0;
+  }
+
+  ValueId word = make_word(regs, (Expr){0}, result.carry, result.value);
+  Value *v = value_at(regs, word);
+  if (!v->kind) {
+    v->kind = kind;
+    v->arithmetic.lhs = lhs;
+    v->arithmetic.rhs = rhs;
+    v->arithmetic.carry = carry;
+  }
+  return result;
 }
 
-static AluResult cpx_alu(const CpuState *regs, ValueId lhs, ValueId rhs)
+typedef struct {
+  Value high, low;
+  Conditions ccr;
+} WordResult;
+
+static WordResult cpx_alu(const CpuState *regs, ValueId lhs, ValueId rhs)
 {
-  AluResult h = sub8_value(value_at_const(regs, high_part(regs, lhs)), value_at_const(regs, high_part(regs, rhs)), 0);
-  AluResult l = sub8_value(value_at_const(regs, low_part(regs, lhs)), value_at_const(regs, low_part(regs, rhs)), 0);
+  ByteResult h = sub8(value_at_const(regs, high_part(regs, lhs)),
+                      value_at_const(regs, high_part(regs, rhs)), 0);
+  ByteResult l = sub8(value_at_const(regs, low_part(regs, lhs)),
+                      value_at_const(regs, low_part(regs, rhs)), 0);
   Conditions values = h.ccr;
   if (l.ccr & ~CC_Z) {
     values |= (values & CC_Z) >> Z;
@@ -2221,7 +2439,12 @@ static AluResult cpx_alu(const CpuState *regs, ValueId lhs, ValueId rhs)
   if (!(l.ccr & CC_Z)) {
     values &= ~CC_Z;
   }
-  return (AluResult){.ccr = values};
+  Expr a = value_at_const(regs, lhs)->relation;
+  Expr b = value_at_const(regs, rhs)->relation;
+  if (same_base(a, b) && a.offset != b.offset) {
+    values &= ~CC_Z;
+  }
+  return (WordResult){h.value, l.value, values};
 }
 
 static void keep_ccr(CpuState *regs, int keeps)
@@ -2293,6 +2516,7 @@ static void execute(CpuState *regs, Line *line)
     return;
   }
 
+  record_carry(regs);
   ValueId nz_value = 0, lhs = 0, rhs = 0;
   Compare cmp = CMP_NONE;
   AluResult alu = {.ccr = UINT64_MAX};
@@ -2400,16 +2624,17 @@ static void execute(CpuState *regs, Line *line)
     release_stack(regs);
     regs->sp = word_step(regs, regs->sp, true);
     break;
-  case OP_CPX:
+  case OP_CPX: {
     lhs = regs->x;
     rhs = word_operand(regs, line);
-    alu = cpx_alu(regs, lhs, rhs);
+    WordResult result = cpx_alu(regs, lhs, rhs);
+    alu.ccr = result.ccr;
+    ValueId hi = make_byte(regs, result.high);
+    ValueId lo = make_byte(regs, result.low);
+    nz_value = make_word(regs, (Expr){0}, hi, lo);
     cmp = CMP_WORD;
-    if (value_at_const(regs, rhs)->relation.base == BASE_CONST
-        && !value_at_const(regs, rhs)->relation.offset) {
-      nz_value = lhs;
-    }
     break;
+  }
   default:
     if (line->mode != INHERENT) {
       rhs = byte_operand(regs, line);
@@ -2425,6 +2650,7 @@ static void execute(CpuState *regs, Line *line)
       lhs = rhs;
     }
     alu = byte_alu(regs, line->op, lhs, rhs);
+    nz_value = alu.value;
     switch (line->op) {
     case OP_CMPA:
     case OP_CMPB:
@@ -2437,8 +2663,6 @@ static void execute(CpuState *regs, Line *line)
       break;
     default:
       if (ins->write_mask & (A | B | MEM)) {
-        // Constant differences of general byte ALU results are not tracked.
-        nz_value = make_byte(regs, (Value){.bits = alu.bits});
         if (ins->write_mask & A) {
           regs->a = nz_value;
         }
@@ -2479,6 +2703,9 @@ static void execute(CpuState *regs, Line *line)
     changes &= ~before->cmp_flags;
   }
 
+  if (alu.carry && alu.carry == before->c && !((ins->clear | ins->set) & C)) {
+    changes &= ~C;
+  }
   keep_ccr(regs, ~changes);
   if (ins->write_mask & N) {
     regs->n = n;
@@ -2494,8 +2721,21 @@ static void execute(CpuState *regs, Line *line)
   }
   regs->ccr &= keep_conditions(alu.ccr, ins->write_mask);
   regs->ccr &= ccr_values(ins->clear, ins->set);
-  if (line->op == OP_ADCA || line->op == OP_SBCA) {
-    record_word_arithmetic(regs, line, rhs);
+  if (ins->write_mask & C) {
+    if ((ins->clear | ins->set) & C || !alu.carry) {
+      regs->c = carry_value(regs, regs->ccr);
+    } else {
+      regs->c = alu.carry;
+    }
+  }
+  record_carry(regs);
+  if (alu.value && alu.carry) {
+    if (ins->write_mask & A) {
+      record_word_pair(regs, &regs->a, &regs->b);
+    }
+    if (ins->write_mask & B) {
+      record_word_pair(regs, &regs->b, &regs->a);
+    }
   }
   record_nz(regs);
   Bits unchanged = ccr_bits(before->ccr | regs->ccr);
@@ -2522,7 +2762,7 @@ static bool merge_relation(const CpuState *out, const ValuePair *pairs,
   unsigned mask = word ? 65535 : 255;
   for (ValueId i = 1; i <= out->nvalues; i++) {
     const Value *v = &out->values[i];
-    if (!!v->high != word) continue;
+    if (v->word != word) continue;
     Expr old_base = value_at_const(previous, pairs[i].previous)->relation;
     Expr incoming_base = value_at_const(incoming, pairs[i].incoming)->relation;
     if (same_base(old_base, old_expr) && same_base(incoming_base, incoming_expr)
@@ -2542,13 +2782,13 @@ static ValueId merge_value(CpuState *out, ValuePair **pairs,
   if (!previous_id || !incoming_id) return 0;
   const Value *previous_value = value_at_const(previous, previous_id);
   const Value *incoming_value = value_at_const(incoming, incoming_id);
-  if (!!previous_value->high != !!incoming_value->high) return 0;
-  bool word = !!previous_value->high;
+  if (previous_value->word != incoming_value->word) return 0;
+  bool word = previous_value->word;
   for (ValueId i = 1; i <= out->nvalues; i++) {
     if ((*pairs)[i].previous == previous_id && (*pairs)[i].incoming == incoming_id) return i;
   }
-  Value value = {0};
-  if (word) {
+  Value value = {.word = word};
+  if (word && previous_value->high && incoming_value->high) {
     value.high = merge_value(out, pairs, previous, incoming, previous_value->high, incoming_value->high);
     value.low = merge_value(out, pairs, previous, incoming, previous_value->low, incoming_value->low);
   } else {
@@ -2577,7 +2817,8 @@ static ValueId merge_value(CpuState *out, ValuePair **pairs,
   return id;
 }
 
-// Unreferenced word pairs are not retained across joins.
+// Unreferenced word pairs and operation histories are not retained across joins.
+// Common arithmetic definitions are not reconstructed yet.
 
 static bool merge_registers(Line *label, const CpuState *src)
 {
@@ -2596,8 +2837,15 @@ static bool merge_registers(Line *label, const CpuState *src)
     out.cmp = regs->cmp;
   }
   bool changed = out.ccr != regs->ccr || out.cmp_flags != regs->cmp_flags;
+  for (ValueId i = 1; i <= regs->nvalues; i++) {
+    if (regs->values[i].kind) {
+      changed = true;
+      break;
+    }
+  }
   out.a = merge_value(&out, &pairs, regs, src, regs->a, src->a);
   out.b = merge_value(&out, &pairs, regs, src, regs->b, src->b);
+  out.c = merge_value(&out, &pairs, regs, src, regs->c, src->c);
   out.x = merge_value(&out, &pairs, regs, src, regs->x, src->x);
   out.sp = merge_value(&out, &pairs, regs, src, regs->sp, src->sp);
   out.n = merge_value(&out, &pairs, regs, src, regs->n, src->n);
@@ -2611,10 +2859,12 @@ static bool merge_registers(Line *label, const CpuState *src)
     MemoryByte m = regs->memory[i];
     for (unsigned j = 0; j < src->nmemory; j++) {
       Expr addr;
-      if (!merge_relation(&out, pairs, regs, src, m.addr, src->memory[j].addr, true, &addr)
+      Expr old_addr = value_at_const(regs, m.addr)->relation;
+      Expr new_addr = value_at_const(src, src->memory[j].addr)->relation;
+      if (!merge_relation(&out, pairs, regs, src, old_addr, new_addr, true, &addr)
           || addr.base == BASE_CONST) continue;
-      changed |= !same_expr(m.addr, addr);
-      m.addr = addr;
+      changed |= !same_expr(old_addr, addr);
+      m.addr = merge_value(&out, &pairs, regs, src, m.addr, src->memory[j].addr);
       m.value = merge_value(&out, &pairs, regs, src, m.value, src->memory[j].value);
       out.memory[out.nmemory++] = m;
       break;
@@ -2623,6 +2873,7 @@ static bool merge_registers(Line *label, const CpuState *src)
   changed |= out.nmemory != regs->nmemory;
   for (ValueId i = 1; i <= out.nvalues; i++) {
     const Value *v = &out.values[i], *old = value_at_const(regs, pairs[i].previous);
+    changed |= !!v->high != !!old->high;
     changed |= v->bits.clear != old->bits.clear || v->bits.set != old->bits.set;
     changed |= !same_expr(old->relation, v->relation);
   }
@@ -2771,7 +3022,7 @@ static void record_compare(CpuState *regs)
   ValueId lh = high_part(regs, lhs), rh = high_part(regs, rhs);
   ValueId ll = low_part(regs, lhs), rl = low_part(regs, rhs);
   if (word) {
-    AluResult low = sub8_value(value_at_const(regs, ll), value_at_const(regs, rl), 0);
+    ByteResult low = sub8(value_at_const(regs, ll), value_at_const(regs, rl), 0);
     if (!(low.ccr & CC_Z)) {
       known = keep_conditions(known & ~CC_Z, ~Z);
     } else if (low.ccr & ~CC_Z) {
@@ -2788,17 +3039,17 @@ static void record_compare(CpuState *regs)
     regs->ccr = 0;
     return;
   }
-  AluResult r;
+  Conditions values;
   if (word) {
     restrict_value(regs, high_part(regs, regs->cmp_lhs), a);
     restrict_value(regs, high_part(regs, regs->cmp_rhs), b);
-    r = cpx_alu(regs, regs->cmp_lhs, regs->cmp_rhs);
+    values = cpx_alu(regs, regs->cmp_lhs, regs->cmp_rhs).ccr;
   } else {
     restrict_value(regs, regs->cmp_lhs, a);
     restrict_value(regs, regs->cmp_rhs, b);
-    r = sub8_value(value_at_const(regs, regs->cmp_lhs), value_at_const(regs, regs->cmp_rhs), 0);
+    values = sub8(value_at_const(regs, regs->cmp_lhs), value_at_const(regs, regs->cmp_rhs), 0).ccr;
   }
-  regs->ccr &= keep_conditions(r.ccr, regs->cmp_flags);
+  regs->ccr &= keep_conditions(values, regs->cmp_flags);
 }
 
 
@@ -2808,10 +3059,13 @@ static void record_branch(CpuState *regs, Conditions condition)
   if (!regs->ccr) {
     return;
   }
+  record_carry(regs);
+  if (!regs->ccr) return;
   restrict_nz(regs);
   record_compare(regs);
   if (regs->ccr) {
     record_nz(regs);
+    record_carry(regs);
   }
 }
 
@@ -2825,6 +3079,9 @@ static void execute_call(CpuState *regs, const CpuState *before, const Call *cal
   copy_state(regs, before);
   keep_ccr(regs, keeps);
   keep_compare(regs, keeps);
+  if (!(keeps & C)) {
+    regs->c = carry_value(regs, regs->ccr);
+  }
   if (!(keeps & A)) {
     regs->a = make_byte(regs, (Value){0});
   }
@@ -3043,7 +3300,9 @@ static void lint_keeps(Program *prog)
   CpuState initial = {0};
   copy_state(&initial, &initial_state);
   for (ValueId i = 1; i <= initial.nvalues; i++) {
-    initial.values[i].relation.base = BASE_INPUT;
+    if (i != initial.c) {
+      initial.values[i].relation.base = BASE_INPUT;
+    }
   }
 
   for (size_t i = 0; i < sizeof(register_names) / sizeof(register_names[0]); i++) {
@@ -4025,7 +4284,7 @@ static void dump_register_state(const Line *line)
         if (reg_value(regs, A >> i) != regs->memory[j].value) {
           continue;
         }
-        Expr loc = regs->memory[j].addr;
+        Expr loc = value_at_const(regs, regs->memory[j].addr)->relation;
         int offset;
         Expr x = value_at_const(regs, regs->x)->relation;
         if (loc.base == BASE_UNKNOWN && same_base(x, loc)

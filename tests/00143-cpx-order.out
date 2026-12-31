@@ -42,7 +42,6 @@ Test4:
 	ldab	#15
 	stab	ptr+1
 	ldx	ptr
-	cpx	#16
 	bmi	L4
 	ldaa	ptr
 	tsta

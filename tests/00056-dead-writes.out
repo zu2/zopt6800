@@ -14,9 +14,7 @@ Test2:
 	rts
 
 Test3:
-	clra
 	ldaa	value
-	adcb	#0
 	rts
 
 Test4:

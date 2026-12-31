@@ -128,7 +128,6 @@ Test8:
 	rts
 L8:
 	cpx	ptr+2
-	jeq	unknown
 	rts
 
 	; Both paths preserve SP equality.

@@ -1,0 +1,45 @@
+	.export	compare
+	.export	compare_x
+	.export	compare_high
+	.export	rotate
+	.export	carry
+	.export	bit_test
+compare:
+	ldaa	value
+	tab
+	incb
+	cba
+	rts
+compare_x:
+	ldx	#symbol
+	inx
+	cpx	#symbol
+	rts
+compare_high:
+	sec
+	ldx	#$0000
+	cpx	#$0001
+	rts
+rotate:
+	ldaa	value
+	anda	#$7f
+	sec
+	rola
+	rora
+	rts
+carry:
+	ldaa	#$ff
+	adca	#0
+	bcc	L1
+	rts
+L1:
+	rts
+bit_test:
+	ldaa	value
+	bita	#$80
+	beq	L2
+	tsta
+	rts
+L2:
+	tsta
+	rts

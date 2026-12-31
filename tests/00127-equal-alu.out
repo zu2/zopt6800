@@ -123,8 +123,7 @@ Test17:
 	tab
 	incb
 	cba
-	jne	unknown
-	rts
+	bra	unknown
 
 	; CPX: a store overwrites one byte.
 Test18:
