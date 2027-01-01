@@ -1,0 +1,22 @@
+	tsx
+L1:
+	inc	0,x
+	bne	L1
+	rts
+
+	.code
+	tsx
+L2:
+	inc	0,x
+	bne	L2
+	rts
+
+	.export	End
+	tsx
+L3:
+	inc	0,x
+	bne	L3
+	rts
+
+End:
+	rts

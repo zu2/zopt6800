@@ -150,6 +150,7 @@ struct Line {
   bool has_other_refs;
 
   // Forward register analysis
+  unsigned scan_pos;  // Current list position, not the input line number
   bool entry;    // Control can enter with unknown register values
   const CpuState *before;
   CpuState after;
@@ -3122,6 +3123,7 @@ static bool analyze_lines(Line *head)
       continue;
     }
 
+    bool target_changed = false;
     Flow flow = instructions[line->op].flow;
     switch (flow) {
     case NORMAL:
@@ -3137,7 +3139,7 @@ static bool analyze_lines(Line *head)
     case JUMP:
     case RETURN:
       if (line->target) {
-        changed |= merge_registers(line->target, regs);
+        target_changed = merge_registers(line->target, regs);
       }
       free_state(&line->after);
       line->after = unreachable_state;
@@ -3149,13 +3151,18 @@ static bool analyze_lines(Line *head)
         CpuState target = {0};
         copy_state(&target, regs);
         record_branch(&target, instructions[line->op].condition);
-        changed |= merge_registers(line->target, &target);
+        target_changed = merge_registers(line->target, &target);
         free_state(&target);
       }
       record_branch(&line->after, ~instructions[line->op].condition);
       break;
     case DIRECTIVE:
       abort();
+    }
+    changed |= target_changed;
+    // Revisit the loop with the newly merged input.
+    if (target_changed && line->target->scan_pos < line->scan_pos) {
+      line = line->target;
     }
     regs = &line->after;
   }
@@ -3164,7 +3171,9 @@ static bool analyze_lines(Line *head)
 
 static void reset_registers(Line *head)
 {
+  unsigned pos = 0;
   for (Line *line = head; line; line = line->next) {
+    line->scan_pos = pos++;
     free_state(&line->after);
     line->after = unreachable_state;
     if (line->entry && line->op == OP_LABEL) {
@@ -3895,6 +3904,26 @@ static bool can_move_tsx(const Program *prog, const Line *label)
   return true;
 }
 
+// A private loop label can follow an implicit entry rather than name it.
+static bool is_implicit_entry_label(const Program *prog, const Line *label)
+{
+  const Line *prev = label->prev;
+  if (prev && ((prev->op != OP_EXPORT && prev->op != OP_CODE)
+      || prev->locked || prev->unsupported || !strncmp(prev->comment, ";@", 2))) {
+    return false;
+  }
+  if (!label->branch_count || label->export_line || label->has_other_refs) {
+    return false;
+  }
+  for (const Line *p = prog->head; p; p = p->next) {
+    if ((p->op == OP_JMP && p->mode == INDEXED)
+        || (p->target == label && is_register_barrier(p))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 static bool move_tsx_before_label(Program *prog)
 {
   for (Line *tsx = prog->head; tsx; tsx = tsx->next) {
@@ -3902,18 +3931,28 @@ static bool move_tsx_before_label(Program *prog)
       continue;
     }
     Line *label = tsx->prev;
-    if (!label || label->op != OP_LABEL || label->entry || is_register_barrier(label)) {
+    if (!label || label->op != OP_LABEL || is_register_barrier(label)) {
       continue;
     }
     Line *prev = label->prev;
-    if (!prev || is_register_barrier(prev) || !prev->after.ccr
-        || !can_move_tsx(prog, label)) {
+    if (label->entry) {
+      if (!is_implicit_entry_label(prog, label)) {
+        continue;
+      }
+    } else if (!prev || is_register_barrier(prev) || !prev->after.ccr) {
+      continue;
+    }
+    if (!can_move_tsx(prog, label)) {
       continue;
     }
     unlink_line(prog, tsx);
     tsx->prev = prev;
     tsx->next = label;
-    prev->next = tsx;
+    if (prev) {
+      prev->next = tsx;
+    } else {
+      prog->head = tsx;
+    }
     label->prev = tsx;
     return true;
   }
@@ -3948,10 +3987,45 @@ static Line *find_x_adjustment_end(Line *line, int delta)
   return NULL;
 }
 
+// Cancel X adjustments when X is not used in between and Z is dead.
+static bool cancel_x_adjustments(Program *prog, Line *line)
+{
+  if (line->op != OP_INX && line->op != OP_DEX) return false;
+  if (!optimizable_instruction(line) || (line->live & Z)) return false;
+
+  int delta = line->op == OP_INX ? 1 : -1;
+  for (Line *p = line->next; p; p = p->next) {
+    const Instruction *ins = &instructions[p->op];
+    if (p->op == OP_LABEL || is_register_barrier(p) || ins->flow != NORMAL) {
+      return false;
+    }
+    if (p->op == OP_INX || p->op == OP_DEX) {
+      if (!optimizable_instruction(p) || (p->live & Z)) return false;
+      delta += p->op == OP_INX ? 1 : -1;
+      if (delta != 0) continue;
+
+      Line *end = p->next;
+      for (Line *q = line; q != end; ) {
+        Line *next = q->next;
+        if (q->op == OP_INX || q->op == OP_DEX) {
+          remove_instruction(prog, q);
+        }
+        q = next;
+      }
+      return true;
+    }
+    if (((ins->read_mask | ins->write_mask) & X) || p->mode == INDEXED) {
+      return false;
+    }
+  }
+  return false;
+}
+
 // INX / LDAB 0,X / LDX #foo -> LDAB 1,X / LDX #foo
 static bool remove_x_adjustment(Program *prog)
 {
   for (Line *line = prog->head; line; line = line->next) {
+    if (cancel_x_adjustments(prog, line)) return true;
     int live_changes = line->changes & line->live;
     if (!live_changes || (live_changes & ~X)
         || (instructions[line->op].write_mask & ~(X | CCR))
