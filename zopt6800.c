@@ -3652,7 +3652,7 @@ static bool shorten_jumps(Program *prog)
 // LDAB foo / LDAB foo -> LDAB foo
 
 // A store is dead if every byte is overwritten before it can be read.
-static bool overwritten_store(const Line *line)
+static bool overwritten_store(const Line *line, bool retained_only)
 {
   MemoryRange store;
   if (!parse_memory_range(line, line->before, &store)) return false;
@@ -3674,6 +3674,7 @@ static bool overwritten_store(const Line *line)
       addr.offset += i;
       if (!may_overlap((MemoryRange){addr, 1}, range, p->before)) continue;
       if (!store_only) return false;
+      if (retained_only && p->replacement == OP_NONE) continue;
       if (same_base(addr, range.addr)
           && (uint16_t)(addr.offset - range.addr.offset) < range.size) {
         remaining &= ~(1 << i);
@@ -3806,9 +3807,22 @@ static void replace_instruction(Program *prog, Line *line)
 static bool apply_replacements(Program *prog)
 {
   Line *first = NULL;
+  int dirty_mask = 0;
   for (Line *line = prog->head; line; line = line->next) {
     line->dirty = 0;
-    if (!first && line->replacement != INVALID_OPCODE) {
+    if (line->replacement == INVALID_OPCODE) continue;
+    if (line->replacement == OP_NONE) {
+      // MEM: prove overwrite without deleted stores.
+      if ((line->changes & MEM) && !overwritten_store(line, true)) {
+        line->replacement = INVALID_OPCODE;
+        continue;
+      }
+      // Reg/CCR: live unchanged results.
+      dirty_mask |= instructions[line->op].write_mask & line->live & ~line->changes & ALL;
+    } else {
+      dirty_mask = ~0;
+    }
+    if (!first) {
       first = line;
     }
   }
@@ -3819,7 +3833,7 @@ static bool apply_replacements(Program *prog)
   // Assume all candidates are replaced.
   for (Line *line = first; line; line = line->next) {
     if (line->replacement != INVALID_OPCODE) {
-      mark_dirty(line->next, line->replacement_changes);
+      mark_dirty(line->next, line->replacement_changes & dirty_mask);
     }
   }
 
@@ -3851,7 +3865,7 @@ static bool remove_redundant_instructions(Program *prog)
     if (!optimizable_instruction(line) || (line->changes & S)) {
       continue;
     }
-    if ((instructions[line->op].write_mask & MEM) && !overwritten_store(line)) {
+    if ((instructions[line->op].write_mask & MEM) && !overwritten_store(line, false)) {
       line->live |= MEM;
     }
     if (line->changes & line->live) {
